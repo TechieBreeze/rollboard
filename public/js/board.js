@@ -64,14 +64,21 @@
       closeDrawer();
       closeHelp();
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-      requestAnimationFrame(() => {
-        // 纯净模式会改变行高（.pcell 高度不同），行高缓存要重新测量。
-        // 这里只测一次（切换时），不是每帧，所以开销可接受。
-        invalidateMetrics();
-        measureMetrics();
-      });
       if (!silent) hud('纯净模式 · 只显示榜单', '按 <kbd>P</kbd> 退出');
     }
+    // 进出纯净模式都会改变行高（46px ↔ 52px）和视口高度：
+    // 必须重新测量并立刻重新锚定焦点行，避免切回普通模式后沿用旧缓存导致视角卡在最底部。
+    invalidateMetrics();
+    pendingScroll = null;
+    if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
+    requestAnimationFrame(() => {
+      measureMetrics();
+      const focusTr = displayedFrame && rowEls.get(displayedFrame.focusTeamId);
+      if (focusTr) {
+        anchorFocusRow(focusTr, displayedFrame.focusPosition);
+        flushScroll();
+      }
+    });
   }
 
   /** 纯净模式下的浮层提示：短暂出现后自动消失，不干扰观众 */
@@ -311,7 +318,8 @@
     if (c.pending > 0) {
       return { cls: 'pending', main: '?' + c.pending, sub: c.attempts ? '/-' + c.attempts : '' };
     }
-    if (c.attempts > 0) return { cls: 'failed', main: '-' + c.attempts, sub: '' };
+    const failedTries = (c.attempts || 0) + (c.nonPenalty || 0);
+    if (failedTries > 0) return { cls: 'failed', main: '-' + failedTries, sub: '' };
     return { cls: 'blank', main: '·', sub: '' };
   }
 
@@ -331,6 +339,19 @@
     for (const tr of highlighted.rows) tr.classList.remove('focus', 'current');
     for (const el of highlighted.cells) el.classList.remove('flash-ac', 'flash-wa', 'selecting');
     highlighted = { rows: [], cells: [] };
+  }
+  let movingRows = new Set();
+  function clearMovingRows(cancelAnims) {
+    for (const tr of movingRows) {
+      tr.classList.remove('rising', 'shifting');
+      tr.__risingCount = 0;
+      tr.__shiftingCount = 0;
+      if (cancelAnims && tr.__flipAnims) {
+        for (const a of tr.__flipAnims) { try { a.cancel(); } catch (e) { /* 忽略 */ } }
+        tr.__flipAnims.clear();
+      }
+    }
+    movingRows.clear();
   }
   const markRow = (tr, ...cls) => { if (tr) { tr.classList.add(...cls); highlighted.rows.push(tr); } };
   const markCell = (el, ...cls) => { if (el) { el.classList.add(...cls); highlighted.cells.push(el); } };
@@ -379,8 +400,25 @@
     rankPop: { duration: 420, easing: 'cubic-bezier(.3,1.4,.5,1)' }
   };
 
-  /** 行位移动画（FLIP）的标称时长，同样受预算约束 */
-  const FLIP_NOMINAL = 480;
+  /** 上升行位移动画时长：按跨越行数与播放速度自然放慢，不再强行压进单步间隔内。
+   *  借助 WAAPI composite:'add'，动画与后续步骤解耦——上移未播完时下一步可照常推进，
+   *  若途中被其他队伍再推一格也会从当前视觉位置平滑续接，零跳回、零取消。 */
+  function risingDuration(jumpRows) {
+    const base = currentSpeed();
+    // 2× 档（500ms）保持原先 1× 的从容上移速度，1× 档再放慢约 1.4×
+    const scale = base >= 2000 ? 1.75
+      : base >= 1000 ? 1.4
+        : base >= 500 ? 1.0
+          : base >= 250 ? 0.68
+            : base >= 120 ? 0.40 : 0.20;
+    const raw = Math.min(3600, 1400 + Math.max(1, jumpRows || 1) * 90);
+    return Math.max(240, Math.round(raw * scale));
+  }
+  /** 被超越的下移让路行（通常仅移动 1 行）的动画时长 */
+  function shiftingDuration() {
+    const base = currentSpeed();
+    return Math.max(120, Math.min(780, Math.round(base * 0.75)));
+  }
 
   /* ---- 动效时长自适应 ----
    *
@@ -696,15 +734,21 @@
   function measureMetrics() {
     lastScrollTarget = null;
     const wrap = $('tableWrap');
-    const first = rowEls.size ? rowEls.values().next().value : null;
-    // 只读布局属性，必须在没有脏 DOM 时读，否则会触发强制重排
-    if (first) {
-      const h = first.getBoundingClientRect().height;
-      if (h) rowH = h;
+    const tbody = $('tbody');
+    // 用整张 tbody 总高除以行数，避免单行取整误差在 150+ 队时累积偏移
+    if (tbody && rowEls.size) {
+      const totalH = tbody.getBoundingClientRect().height;
+      if (totalH) rowH = totalH / rowEls.size;
+    } else {
+      const first = rowEls.size ? rowEls.values().next().value : null;
+      if (first) {
+        const h = first.getBoundingClientRect().height;
+        if (h) rowH = h;
+      }
     }
-    const th = document.querySelector('.board-table thead th');
-    if (th) {
-      const h = th.getBoundingClientRect().height;
+    const thead = document.querySelector('.board-table thead');
+    if (thead) {
+      const h = thead.getBoundingClientRect().height;
       if (h) headH = h;
     }
     if (wrap) {
@@ -718,7 +762,9 @@
   function invalidateMetrics() { metricsDirty = true; }
 
   function render(index, animate) {
+    const prevCursor = cursor;
     cursor = Math.min(Math.max(index, -1), steps.length - 1);
+    const isStepAdjacent = Math.abs(cursor - prevCursor) <= 1;
     // O(1)：直接取预计算帧，不重放提交、不重算排名
     const snap = E.snapshotAt(data, steps, cursor, opts());
     const step = snap.step;
@@ -727,9 +773,8 @@
       focusTeamId: snap.focusTeamId, focusPosition: snap.focusPosition
     };
     const full = !displayedFrame;
-    // 行位移动画：不再按速度档粗暴关闭。高速档改用「短促 FLIP」——
-    // 直接瞬移反而更刺眼，短动画至少让观众看清谁上去了。
-    const flip = animate && $('animChk').checked;
+    // 行位移动画：正常单步/自动播放时启用；跨多步跳转（终榜/跳揭晓/重置）直接落位，不让全表乱飞
+    const flip = animate && isStepAdjacent && $('animChk').checked;
 
     // 动效预算 = 这一步渲染完后，到下一步渲染之间的真实间隔。
     // 必须与 schedule() 用同一个函数（stepInterval），否则两边算出来的
@@ -839,28 +884,58 @@
       }
 
       if (flip) {
-        // 用 WAAPI 播放 FLIP：时长随步进预算自适应，高速档也不会瞬移。
-        //
-        // 比例取 0.55（不是 0.9）：行重排必须在本步内走完。
-        // 若拖到下一步之后，下一次重排会把这次动画从中途砍掉，
-        // 行会「跳回半路再重新滑」—— 那正是高速档看到的跳动。
-        const dur = budgetOf(FLIP_NOMINAL, 0.55);
+        const shiftDur = shiftingDuration();
+        const easing = 'cubic-bezier(.25,.1,.25,1)';
         for (const m of moved) {
           const tr = rowEls.get(m.id);
           const dy = (m.oi - m.i) * rowH;
-          if (tr.__flipAnim) { try { tr.__flipAnim.cancel(); } catch (e) { /* 忽略 */ } }
+          const isRising = m.i < m.oi;
+          const dur = isRising ? risingDuration(m.oi - m.i) : shiftDur;
+          // 不打断尚未播完的位移动画：用 composite:'add' 叠加本次位移差，
+          // 视觉位置严格连续，上移行可以比单步间隔更从容地滑过前景。
+          if (!tr.__flipAnims) tr.__flipAnims = new Set();
+          movingRows.add(tr);
+          if (isRising) {
+            tr.__risingCount = (tr.__risingCount || 0) + 1;
+            tr.classList.remove('shifting');
+            tr.classList.add('rising');
+          } else {
+            tr.__shiftingCount = (tr.__shiftingCount || 0) + 1;
+            if (!tr.__risingCount) tr.classList.add('shifting');
+          }
           try {
-            tr.__flipAnim = tr.animate(
+            const anim = tr.animate(
               [{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }],
-              { duration: dur, easing: 'cubic-bezier(.22,.8,.28,1)' }
+              { duration: dur, easing, composite: 'add' }
             );
-            try { tr.__flipAnim.__kind = 'flip'; } catch (e) { /* 忽略 */ }
+            tr.__flipAnim = anim;
+            tr.__flipAnims.add(anim);
+            try { anim.__kind = 'flip'; } catch (e) { /* 忽略 */ }
+            const cleanup = () => {
+              tr.__flipAnims.delete(anim);
+              if (isRising) {
+                tr.__risingCount = Math.max(0, (tr.__risingCount || 0) - 1);
+                if (tr.__risingCount === 0) {
+                  tr.classList.remove('rising');
+                  if (tr.__shiftingCount > 0) tr.classList.add('shifting');
+                }
+              } else {
+                tr.__shiftingCount = Math.max(0, (tr.__shiftingCount || 0) - 1);
+                if (tr.__shiftingCount === 0) tr.classList.remove('shifting');
+              }
+              if (!tr.__risingCount && !tr.__shiftingCount) movingRows.delete(tr);
+            };
+            anim.onfinish = cleanup;
+            anim.oncancel = cleanup;
           } catch (e) {
             tr.style.transform = `translateY(${dy}px)`;
             requestAnimationFrame(() => { tr.style.transform = ''; });
+            setTimeout(() => tr.classList.remove('rising', 'shifting'), dur + 60);
           }
         }
         if (suppressTransitions) requestAnimationFrame(() => $('tableWrap').classList.remove('flipping'));
+      } else {
+        clearMovingRows(true);
       }
     }
 
@@ -922,7 +997,7 @@
     // 名次上升提示：走 WAAPI，不做 `void offsetWidth` 强制回流。
     // 原来的 class 方案起始帧 opacity 为 0，高速档下每步重启 →
     // 名次文字整步不可见，看着就是「文字在闪」。
-    if (step && step.kind === 'reveal' && step.rankDelta > 0 && animate) {
+    if (step && step.kind === 'reveal' && (step.rankDelta > 0 || step.rankMoved) && animate) {
       pulse($('rbRank'), 'rankPop');
     }
     if (step && animate && (step.kind === 'reveal' || step.kind === 'ceremony')) beep(step);
@@ -949,7 +1024,7 @@
     $('awardCitation').textContent = blood
       ? `全场最快通过题目 ${step.problems.join(' / ')}`
       : `以 ${step.solved} 题、罚时 ${step.penaltyMin} 分钟的成绩获得${medalShort[step.medal] || '奖项'}`;
-    $('awardRank').textContent = `最终第 ${step.rank == null ? '*' : step.rank} 名`;
+    $('awardRank').textContent = step.rank == null ? '打星参赛（不占正式名次）' : `最终第 ${step.rank} 名`;
     s.hidden = false;
   }
 
@@ -1028,9 +1103,13 @@
     }
     if (step.rankMoved) {
       const next = data.teams.find((t) => t.id === step.focusTeamAfter);
-      $('rbRank').textContent = `↑ 升 ${step.rankDelta} 位 · 焦点 → ${next ? next.name : step.focusTeamAfter}`;
+      const moveText = step.rankDelta > 0
+        ? `↑ 升 ${step.rankDelta} 名`
+        : `↑ 上移 ${step.positionDelta || 0} 行`;
+      $('rbRank').textContent = `${moveText} · 焦点 → ${next ? next.name : step.focusTeamAfter}`;
     } else {
-      $('rbRank').textContent = `第 ${step.rankAfter == null ? '*' : step.rankAfter} 名 · 焦点第 ${step.focusPosition} 行`;
+      const rankText = step.rankAfter == null ? '打星 (*)' : `第 ${step.rankAfter} 名`;
+      $('rbRank').textContent = `${rankText} · 焦点第 ${step.focusPosition} 行`;
     }
   }
 
@@ -1154,8 +1233,8 @@
     $('modeSel').onchange = () => { pause(); rebuild(); };
     $('starChk').onchange = () => { pause(); rebuild(); };
     $('animChk').onchange = () => { /* 下一步生效 */ };
-    $('speedSel').onchange = () => { $('speedSel2').value = $('speedSel').value; if (playing) schedule(); };
-    $('speedSel2').onchange = () => { $('speedSel').value = $('speedSel2').value; if (playing) schedule(); };
+    $('speedSel').onchange = (e) => { $('speedSel2').value = $('speedSel').value; if (playing) schedule(); e.target.blur(); };
+    $('speedSel2').onchange = (e) => { $('speedSel').value = $('speedSel2').value; if (playing) schedule(); e.target.blur(); };
     $('soundChk').onchange = () => { /* 下次生效 */ };
     $('focusSel').onchange = (e) => {
       document.body.classList.toggle('focus-accent', e.target.value === 'accent');
@@ -1174,7 +1253,7 @@
     if (window.RollThemeUI) window.RollThemeUI.mount($('themeBtn'), { iconOnly: true });
     $('finaleReplay').onclick = () => { hideFinale(); finaleShown = false; render(-1, false); play(); };
     $('finaleClose').onclick = () => { hideFinale(); hideAward(); };
-    $('fileSelect').onchange = (e) => loadFile(e.target.value);
+    $('fileSelect').onchange = (e) => { loadFile(e.target.value); e.target.blur(); };
     $('splash').onclick = () => closeSplash();
     $('awardScreen').onclick = next;
 

@@ -75,11 +75,17 @@ test('一血与获奖：在焦点行揭晓完毕后按序展示，且不改变�
     const sameTeamAward = awardSteps.find((a) => a.teamId === s.teamId);
     if (sameTeamAward) assert.ok(s.index < sameTeamAward.index, '一血应先于获奖展示');
   }
-  // 终榜没有任何未揭示的提交
+  // 终榜没有任何未揭示的提交，且每道有人通过的题目都标有一血
   const final = E.snapshotAt(data, steps, steps.length - 1, {});
   const left = Object.values(final.state).reduce(
     (n, row) => n + Object.values(row).reduce((m, c) => m + c.pending, 0), 0);
   assert.equal(left, 0);
+  for (const p of data.problems) {
+    const anySolved = data.teams.some((t) => final.state[t.id][p.id].solved);
+    if (!anySolved) continue;
+    const fbCount = data.teams.filter((t) => final.state[t.id][p.id].firstBlood).length;
+    assert.ok(fbCount >= 1, `题目 ${p.label} 应标有一血标记（含封榜前已产生的一血）`);
+  }
 });
 
 test('原子步骤：每个揭晓先高亮，空行不跳过，焦点移动单独占一步', () => {
@@ -200,15 +206,80 @@ test('逐条提交模式产生更多步骤，但终榜相同', () => {
   assert.deepEqual(a.finalRanks.map((r) => r.teamId), b.finalRanks.map((r) => r.teamId));
 });
 
-test('打星队伍默认不占正式名次，开启后参与排名', () => {
+test('打星队伍默认按成绩位置排序、不占正式名次与奖牌，开启后参与排名', () => {
+  const sample = {
+    schema: S.SCHEMA,
+    meta: { id: 'star-pos', title: '打星排序测试', penaltyMin: 20, medals: { gold: 1, silver: 1, bronze: 1 } },
+    problems: [{ id: 'A', label: 'A', name: 'A' }, { id: 'B', label: 'B', name: 'B' }],
+    teams: [
+      { id: 'T1', name: '正式1', org: 'A', starred: false },
+      { id: 'T2', name: '高分打星', org: 'B', starred: true },
+      { id: 'T3', name: '正式2', org: 'C', starred: false },
+      { id: 'T4', name: '低分正式', org: 'D', starred: false }
+    ],
+    frozen: {
+      T1: { A: { attempts: 0, solved: true, solveSec: 600 }, B: { attempts: 0, solved: true, solveSec: 1200 } },
+      T2: { A: { attempts: 0, solved: true, solveSec: 700 }, B: { attempts: 0, solved: true, solveSec: 1500 } },
+      T3: { A: { attempts: 0, solved: true, solveSec: 900 } },
+      T4: {}
+    },
+    submissions: []
+  };
+  const offSample = E.buildSteps(sample, { includeStarred: false }).finalRanks;
+  assert.deepEqual(offSample.map((r) => r.teamId), ['T1', 'T2', 'T3', 'T4'], '打星队应按实际成绩排在中间而非榜尾');
+  assert.deepEqual(offSample.map((r) => r.rank), [1, null, 2, 3], '打星队显示 null 且不占用正式队伍连续名次');
+  assert.deepEqual(offSample.map((r) => r.medal), ['gold', '', 'silver', 'bronze'], '打星队不占用奖牌名额');
+
+  const onSample = E.buildSteps(sample, { includeStarred: true }).finalRanks;
+  assert.deepEqual(onSample.map((r) => r.rank), [1, 2, 3, 4]);
+
   const off = E.buildSteps(data, { includeStarred: false }).finalRanks;
   const on = E.buildSteps(data, { includeStarred: true }).finalRanks;
-  // 打星队伍数量从数据里取，不写死 —— 改演示规模时这里自动跟上
   const starredCount = data.teams.filter((t) => t.starred).length;
   assert.ok(starredCount > 0, '演示数据应包含打星队伍');
   assert.equal(off.filter((r) => r.rank === null).length, starredCount);
   assert.equal(on.filter((r) => r.rank === null).length, 0);
-  assert.ok(off.slice(-starredCount).every((r) => r.starred));
+  // 所有队伍（含打星）均严格按成绩排序
+  for (let i = 1; i < off.length; i++) {
+    const prev = off[i - 1], cur = off[i];
+    assert.ok(
+      prev.solved > cur.solved || (prev.solved === cur.solved && prev.penaltyMin <= cur.penaltyMin),
+      '打星与正式队伍应按成绩统一排序'
+    );
+  }
+  const officialRanks = off.filter((r) => !r.starred).map((r) => r.rank);
+  assert.deepEqual(officialRanks, officialRanks.map((_, i) => i + 1), '正式队伍名次应连续无断档');
+});
+
+test('无罚时失败（CE/PE 等）揭晓后保留失败态且不计罚时', () => {
+  const ceContest = {
+    schema: S.SCHEMA,
+    meta: { id: 'ce-test', title: 'CE 测试', penaltyMin: 20, medals: { gold: 1, silver: 0, bronze: 0 } },
+    problems: [
+      { id: 'A', label: 'A', name: 'A' },
+      { id: 'B', label: 'B', name: 'B' }
+    ],
+    teams: [{ id: 'T1', name: '测试队', org: 'X', starred: false }],
+    frozen: {},
+    submissions: [
+      { id: 's1', teamId: 'T1', problemId: 'A', timeSec: 15000, verdict: 'CE', penalty: false },
+      { id: 's2', teamId: 'T1', problemId: 'B', timeSec: 15100, verdict: 'CE', penalty: false },
+      { id: 's3', teamId: 'T1', problemId: 'B', timeSec: 15200, verdict: 'AC', penalty: false }
+    ]
+  };
+  const { steps, finalRanks } = E.buildSteps(ceContest, { stepMode: 'problem' });
+  const finalSnap = E.snapshotAt(ceContest, steps, steps.length - 1, {});
+  const cellA = finalSnap.state.T1.A;
+  assert.equal(cellA.solved, false);
+  assert.equal(cellA.attempts, 0, 'CE 不增加罚时次数');
+  assert.equal(cellA.nonPenalty, 1, 'CE 应记录为无罚时失败尝试');
+  assert.equal(cellA.lastFailVerdict, 'CE');
+
+  const cellB = finalSnap.state.T1.B;
+  assert.equal(cellB.solved, true);
+  assert.equal(cellB.attempts, 0, 'AC 前的 CE 不计入罚时');
+  assert.equal(finalRanks[0].solved, 1);
+  assert.equal(finalRanks[0].penaltyMin, Math.floor(15200 / 60));
 });
 
 test('封榜状态重建：所有封榜前提交都已计入 frozen', () => {
