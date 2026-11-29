@@ -64,7 +64,7 @@ a{color:inherit;text-decoration:none}
    这里不再挂 transform 的 transition，避免两套动画互相打架。
    背景/前景色的过渡时长同样自适应：焦点行反色切换时整行会变色，
    写死 250ms 时高速档下每次焦点移动都留一堆未完成的过渡。 */
-.board-table tbody tr{height:46px;transition:background var(--rb-fx-t,.18s) ease,color var(--rb-fx-t,.18s) ease}
+.board-table tbody tr{height:46px;transition:background var(--rb-fx-t,.22s) ease,color var(--rb-fx-t,.22s) ease,box-shadow var(--rb-fx-t,.22s) ease}
 .board-table tbody tr:nth-child(odd){background:var(--rb-stripe-a)}
 .board-table tbody tr:nth-child(even){background:var(--rb-stripe-b)}
 .table-wrap.flipping tbody tr{transition:none!important}
@@ -176,6 +176,13 @@ body.pure .team-badge{flex:0 0 38px;width:38px;height:38px}
 /* 光扫是一个放在滚动容器里的绝对定位覆盖层（JS 每次设置 top/height）。
    不能塞进 <tr> —— tr 只允许 td/th 子元素。 */
 .table-wrap{position:relative}
+.focus-rail{
+  position:absolute;top:0;left:0;right:0;z-index:4;pointer-events:none;
+  box-shadow:inset 4px 0 0 var(--rb-gold),inset 0 1px 0 rgba(242,193,78,.34),inset 0 -1px 0 rgba(242,193,78,.26);
+  will-change:transform;
+  transition:transform var(--rb-focus-t,.26s) cubic-bezier(.22,1,.36,1),opacity .18s ease;
+}
+.focus-rail.snap{transition:none}
 .focus-sweep{
   position:absolute;left:0;right:0;z-index:6;pointer-events:none;
   background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,.30) 42%,transparent 78%);

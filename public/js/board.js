@@ -75,15 +75,19 @@
     requestAnimationFrame(() => {
       measureMetrics();
       if (splashActive) {
+        cancelScrollGlide();
         const wrap = $('tableWrap');
         if (wrap) wrap.scrollTop = 0;
+        currentScrollY = 0;
         lastScrollTarget = 0;
+        if (displayedFrame) moveFocusRail(displayedFrame.focusPosition, false);
         return;
       }
       const focusTr = displayedFrame && rowEls.get(displayedFrame.focusTeamId);
       if (focusTr) {
-        anchorFocusRow(focusTr, displayedFrame.focusPosition);
-        flushScroll();
+        moveFocusRail(displayedFrame.focusPosition, false);
+        anchorFocusRow(focusTr, displayedFrame.focusPosition, false);
+        tickScroll(performance.now());
       }
     });
   }
@@ -282,10 +286,10 @@
     }
 
     // 开场前将榜单视角复位到最顶部，关闭序幕后从榜首缓慢下滚至榜尾开始滚榜
-    pendingScroll = null;
-    if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
+    cancelScrollGlide();
     const wrap = $('tableWrap');
     if (wrap) wrap.scrollTop = 0;
+    currentScrollY = 0;
     lastScrollTarget = 0;
     $('splash').hidden = false;
     splashActive = true;
@@ -331,13 +335,13 @@
     if (!wrap || !data || !data.teams.length) return;
     invalidateMetrics();
     measureMetrics();
-    pendingScroll = null;
-    if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
+    cancelScrollGlide();
 
     const startY = 0;
     const maxPossible = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
     const endY = Math.min(maxPossible, computeAnchorScroll(data.teams.length));
     wrap.scrollTop = startY;
+    currentScrollY = startY;
     lastScrollTarget = startY;
 
     if (endY <= 8) {
@@ -358,12 +362,14 @@
       const p = Math.min(1, (now - t0) / duration);
       const y = startY + (endY - startY) * easeInOut(p);
       wrap.scrollTop = y;
+      currentScrollY = y;
       lastScrollTarget = y;
       if (p < 1) {
         introPanRaf = requestAnimationFrame(tick);
       } else {
         stopIntroPan();
         wrap.scrollTop = endY;
+        currentScrollY = endY;
         lastScrollTarget = endY;
         play();
       }
@@ -379,6 +385,7 @@
       const maxPossible = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
       const endY = Math.min(maxPossible, computeAnchorScroll(data.teams.length));
       wrap.scrollTop = endY;
+      currentScrollY = endY;
       lastScrollTarget = endY;
     }
     if (autoStart) play();
@@ -805,57 +812,123 @@
    * 因此还必须缓存目标，跳过相同目标的读取与写入，避免每步强制排版。
    */
   let pendingScroll = null;    // 待写入的目标滚动位置
+  let pendingSmooth = false;
   let scrollRaf = 0;
   let lastScrollTarget = null;
+  let currentScrollY = 0;
+  let scrollAnim = null;       // { from, to, start, duration }
+  let railEl = null;
 
-  function flushScroll() {
-    scrollRaf = 0;
-    if (pendingScroll == null) return;
-    const wrap = $('tableWrap');
-    const want = pendingScroll;
+  function focusGlideDuration() {
+    // 跟随当前步进节奏自适应：慢速/正常档 220~340ms 柔和滑行，高速档 110ms 连续跟随不瞬移
+    return Math.max(110, Math.min(340, Math.round(stepBudget * 0.88)));
+  }
+
+  function cancelScrollGlide() {
     pendingScroll = null;
-    if (!wrap) return;
-    // rAF 在布局之前执行，读取 scrollTop 仍可能强制同步排版。
-    // 焦点槽位不变时目标也不变，比较缓存即可，完全不碰布局读取。
-    if (lastScrollTarget !== null && Math.abs(want - lastScrollTarget) < 0.5) return;
-    wrap.scrollTop = want;
-    lastScrollTarget = want;
+    pendingSmooth = false;
+    scrollAnim = null;
+    if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
+  }
+
+  function moveFocusRail(focusPosition, smooth) {
+    const wrap = $('tableWrap');
+    if (!wrap || !focusPosition) return;
+    if (!railEl || !railEl.isConnected) {
+      railEl = document.createElement('div');
+      railEl.className = 'focus-rail snap';
+      wrap.appendChild(railEl);
+    }
+    const y = headH + (focusPosition - 1) * rowH;
+    const dur = focusGlideDuration();
+    railEl.style.height = rowH + 'px';
+    railEl.style.setProperty('--rb-focus-t', dur + 'ms');
+    if (!smooth) {
+      railEl.classList.add('snap');
+      railEl.style.transform = `translate3d(0, ${y}px, 0)`;
+    } else {
+      railEl.classList.remove('snap');
+      railEl.style.transform = `translate3d(0, ${y}px, 0)`;
+    }
+  }
+
+  function tickScroll(now) {
+    scrollRaf = 0;
+    const wrap = $('tableWrap');
+    if (!wrap) { scrollAnim = null; pendingScroll = null; return; }
+
+    // 吸收本帧最新挂起的滚动目标
+    if (pendingScroll != null) {
+      const want = pendingScroll;
+      const smooth = pendingSmooth;
+      pendingScroll = null;
+      pendingSmooth = false;
+
+      if (lastScrollTarget === null) {
+        currentScrollY = wrap.scrollTop;
+      }
+      if (!smooth || Math.abs(want - currentScrollY) < 0.5) {
+        scrollAnim = null;
+        if (lastScrollTarget === null || Math.abs(want - currentScrollY) >= 0.5) {
+          wrap.scrollTop = want;
+        }
+        currentScrollY = want;
+        lastScrollTarget = want;
+        return;
+      }
+      // 从当前正在滑行的真实位置 currentScrollY 无缝重定目标，彻底消除折返与跳帧
+      scrollAnim = {
+        from: currentScrollY,
+        to: want,
+        start: now,
+        duration: focusGlideDuration()
+      };
+      lastScrollTarget = want;
+    }
+
+    if (!scrollAnim) return;
+    const p = Math.min(1, (now - scrollAnim.start) / scrollAnim.duration);
+    // easeOutCubic：起步干脆、落位柔和
+    const eased = 1 - Math.pow(1 - p, 3);
+    const y = scrollAnim.from + (scrollAnim.to - scrollAnim.from) * eased;
+    wrap.scrollTop = y;
+    currentScrollY = y;
+    if (p < 1) {
+      scrollRaf = requestAnimationFrame(tickScroll);
+    } else {
+      wrap.scrollTop = scrollAnim.to;
+      currentScrollY = scrollAnim.to;
+      scrollAnim = null;
+    }
   }
 
   /** 把焦点行滚到视口下方的锚点位置；返回是否需要滚动
    *
    *  ⚠ 全程**不读任何会触发重排的属性**（offsetTop/offsetHeight/clientHeight）。
    *    焦点行在表内的位置用「名次 × 行高」直接算出来。
-   *  ⚠ 只记目标位置，实际写入延后到 rAF（见上面的说明）。
+   *  ⚠ 只记目标位置，实际写入延后到 rAF 并按需做平滑插值。
    */
-  function anchorFocusRow(tr, focusPosition) {
+  function anchorFocusRow(tr, focusPosition, smooth) {
     if (!tr) return false;
     if (!viewH) return false;
 
-    // 焦点行的名次（1-based）。焦点停在「名次槽位」上，
-    // 所以这里用的是**槽位名次**而不是队伍当前的名次。
     const pos = focusPosition || 1;
-
-    // 表内位置 = 表头高度 + (槽位名次 - 1) × 行高
     const rowTop = headH + (pos - 1) * rowH;
-
-    // 目标：焦点行底边落在视口 78% 处
     const targetBottom = viewH * ANCHOR_RATIO;
-    // 需要滚动多少（>0 表示内容要往上走）
     const delta = (rowTop + rowH) - targetBottom;
 
-    // 焦点行顶边不能被 sticky 表头遮住
-    const minScroll = Math.max(0, rowTop + rowH - viewH + 4); // 再往下焦点行就看不见了
-    const maxScroll = Math.max(0, rowTop - headH - 4);           // 再往上就被表头盖住
+    const minScroll = Math.max(0, rowTop + rowH - viewH + 4);
+    const maxScroll = Math.max(0, rowTop - headH - 4);
 
-    // 「顶部空间不够」时退化为最小滚动，保证焦点行始终可见
     let want = delta;
     if (want > maxScroll) want = maxScroll;
     if (want < minScroll) want = minScroll;
     if (want < 0) want = 0;
+    if (maxScrollY >= 0 && want > maxScrollY) want = maxScrollY;
 
     pendingScroll = want;
-    if (!scrollRaf) scrollRaf = requestAnimationFrame(flushScroll);
+    pendingSmooth = !!smooth;
+    if (!scrollRaf) scrollRaf = requestAnimationFrame(tickScroll);
     return true;
   }
 
@@ -892,6 +965,7 @@
   let rowH = 46;          // 行高（缓存）
   let headH = 0;         // 表头高度（缓存）
   let viewH = 0;         // 滚动容器视口高度（缓存）
+  let maxScrollY = -1;   // 最大可滚动距离（缓存）
   let metricsDirty = true;
 
   /** 重新测量行高 / 表头高 / 视口高。内容或尺寸变化时才需要。 */
@@ -918,6 +992,7 @@
     if (wrap) {
       const h = wrap.clientHeight;
       if (h) viewH = h;
+      maxScrollY = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
     }
     metricsDirty = false;
   }
@@ -1149,11 +1224,10 @@
       }
     }
 
-    // ⑥ 视角锚定：把焦点行放回视口下方的固定位置。
-    //    焦点槽位不变时滚动量也不变，所以镜头是「静止」的；
-    //    焦点上移一行时视口跟着上移一行，焦点行在屏幕上原地不动。
-    //    ⚠ 传 focusPosition（槽位名次）：位置纯算术得出，不读布局属性。
-    anchorFocusRow(focusTr, frame.focusPosition);
+    // ⑥ 视角锚定与焦点金边滑轨：正常单步/播放时平滑滑行，跨多步跳转/初始化时直接落位。
+    const smoothFocus = !!(animate && !full && isStepAdjacent && $('animChk').checked);
+    moveFocusRail(frame.focusPosition, smoothFocus);
+    anchorFocusRow(focusTr, frame.focusPosition, smoothFocus);
 
     updateBar(step);
     $('progressText').textContent = `${cursor + 1} / ${steps.length}`;
@@ -1624,7 +1698,10 @@
         measureMetrics();
         // 位置变了要重新锚定一次，否则焦点行会偏出视口
         const focusTr = rowEls.get(displayedFrame && displayedFrame.focusTeamId);
-        if (focusTr) anchorFocusRow(focusTr, displayedFrame.focusPosition);
+        if (focusTr) {
+          moveFocusRail(displayedFrame.focusPosition, false);
+          anchorFocusRow(focusTr, displayedFrame.focusPosition, false);
+        }
       });
     };
     window.addEventListener('resize', onResize);
