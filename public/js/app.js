@@ -29,6 +29,7 @@
       : '<option value="">（请先在配置中心新增数据源）</option>';
     if (prev && sources.some((s) => s.id === prev)) sel.value = prev;
     else if (cfg && cfg.sourceId && sources.some((s) => s.id === cfg.sourceId)) sel.value = cfg.sourceId;
+    updateGuideProgress();
   }
 
   /* ------------------------------ 拉取 ------------------------------ */
@@ -142,6 +143,7 @@
     if (files.length && !new URLSearchParams(location.search).get('id')) {
       $('openBoard').href = '/board.html?id=' + encodeURIComponent(files[0].id);
     }
+    updateGuideProgress();
   }
 
   function renderFiles() {
@@ -213,8 +215,109 @@
     } catch (e) { if (!quiet) toast('生成失败：' + e.message, true); }
   }
 
+  /* ------------------------------ 使用指引交互 ------------------------------ */
+  const QS_COLLAPSE_KEY = 'rollboard.guide.collapsed';
+  const CHECKLIST_KEY = 'rollboard.guide.checklist';
+
+  function updateGuideProgress() {
+    const hasSource = sources.length > 0;
+    const realFiles = files.filter((f) => f.sourceType !== 'demo');
+    const hasContest = files.length > 0;
+    const hasVerified = realFiles.some((f) => f.validation && f.validation.consistent === true);
+
+    const setStep = (id, done, text) => {
+      const card = $(id);
+      if (!card) return;
+      card.classList.toggle('done', !!done);
+      const st = card.querySelector('.qs-state');
+      if (st) st.textContent = text;
+    };
+    setStep('qsStep1', hasSource, hasSource ? `已配 ${sources.length} 个` : '待配置');
+    setStep('qsStep2', realFiles.length > 0, hasVerified ? '已校验一致' : (realFiles.length ? `已拉 ${realFiles.length} 场` : '待拉取'));
+    setStep('qsStep3', hasContest, hasContest ? '可随时下载' : '暂无文件');
+    setStep('qsStep4', hasContest, hasContest ? '可进大屏' : '等待数据');
+
+    const step4 = $('qsStep4');
+    if (step4 && files.length) step4.href = '/board.html?id=' + encodeURIComponent(files[0].id);
+
+    const prog = $('qsProgress');
+    if (prog) {
+      if (!hasSource) prog.textContent = '建议先到配置中心添加 DOMjudge / HOJ 数据源';
+      else if (!realFiles.length) prog.textContent = '数据源已就绪，下一步在「拉取比赛」获取本场数据';
+      else if (hasVerified) prog.textContent = '比赛数据已拉取并通过官方交叉校验，可进入大屏滚榜';
+      else prog.textContent = '比赛数据已就绪，建议核对校验结果后打开滚榜大屏';
+    }
+  }
+
+  function initGuide() {
+    // 顶部快速上手条：支持折叠并记忆
+    const stepsEl = $('qsSteps');
+    const toggleBtn = $('qsToggleBtn');
+    const applyCollapse = (collapsed) => {
+      if (!stepsEl || !toggleBtn) return;
+      stepsEl.hidden = collapsed;
+      toggleBtn.textContent = collapsed ? '展开' : '收起';
+      toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+    };
+    try { applyCollapse(localStorage.getItem(QS_COLLAPSE_KEY) === '1'); } catch (e) { /* 忽略 */ }
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', () => {
+        const next = !stepsEl.hidden;
+        applyCollapse(next);
+        try { localStorage.setItem(QS_COLLAPSE_KEY, next ? '1' : '0'); } catch (e) { /* 忽略 */ }
+      });
+    }
+
+    // 详细指引分标签页切换
+    const tabs = [...document.querySelectorAll('[data-guide-tab]')];
+    const panes = [...document.querySelectorAll('[data-guide-pane]')];
+    const switchTab = (name) => {
+      tabs.forEach((t) => {
+        const on = t.dataset.guideTab === name;
+        t.classList.toggle('active', on);
+        t.setAttribute('aria-selected', String(on));
+      });
+      panes.forEach((p) => { p.hidden = p.dataset.guidePane !== name; });
+    };
+    tabs.forEach((t) => t.addEventListener('click', () => switchTab(t.dataset.guideTab)));
+
+    // 赛前核对清单持久化
+    const listEl = $('guideChecklist');
+    const statEl = $('checklistStat');
+    const resetBtn = $('checklistReset');
+    if (listEl) {
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem(CHECKLIST_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+      const boxes = [...listEl.querySelectorAll('input[type="checkbox"][data-check-id]')];
+      const syncChecklist = () => {
+        let done = 0;
+        const next = {};
+        for (const box of boxes) {
+          const item = box.closest('.check-item');
+          if (item) item.classList.toggle('checked', box.checked);
+          if (box.checked) { done++; next[box.dataset.checkId] = true; }
+        }
+        if (statEl) statEl.textContent = `已完成 ${done} / ${boxes.length}`;
+        try { localStorage.setItem(CHECKLIST_KEY, JSON.stringify(next)); } catch (e) { /* 忽略 */ }
+      };
+      for (const box of boxes) {
+        box.checked = !!saved[box.dataset.checkId];
+        box.addEventListener('change', syncChecklist);
+      }
+      syncChecklist();
+      if (resetBtn) {
+        resetBtn.addEventListener('click', () => {
+          for (const box of boxes) box.checked = false;
+          syncChecklist();
+          toast('赛前核对清单已重置');
+        });
+      }
+    }
+  }
+
   /* ------------------------------ 绑定 ------------------------------ */
   function bind() {
+    initGuide();
     $('refreshFiles').onclick = loadFiles;
     $('fetchBtn').onclick = doFetch;
     $('testBtn').onclick = () => doTest(false);
@@ -256,9 +359,6 @@
 
   async function init() {
     bind();
-    try {
-      if (!await API.ensureAdmin()) { setStatus('未登录管理台，可直接打开滚榜大屏观看', false); return; }
-    } catch (e) { setStatus('管理登录失败：' + e.message, false); return; }
     try {
       const h = await API.get('/api/health');
       setStatus('本地服务已连接 · ' + h.name, true);

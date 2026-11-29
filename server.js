@@ -11,8 +11,6 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
-const { createAccess } = require('./lib/access.js');
 
 const store = require('./lib/store.js');
 const S = require('./lib/schema.js');
@@ -24,9 +22,12 @@ const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.PORT || 5173);
 const HOST = process.env.HOST || '127.0.0.1';
 const MAX_BODY = 32 * 1024 * 1024;
-const ADMIN_TOKEN = process.env.ROLLBOARD_ADMIN_TOKEN || crypto.randomBytes(32).toString('hex');
-if (ADMIN_TOKEN.length < 16) throw new Error('ROLLBOARD_ADMIN_TOKEN 至少需要 16 个字符');
-const access = createAccess(ADMIN_TOKEN);
+
+function sameOrigin(req) {
+  if (!req.headers.origin) return true;
+  const protocol = req.socket.encrypted ? 'https:' : 'http:';
+  return req.headers.origin === protocol + '//' + req.headers.host;
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -35,9 +36,56 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2'
 };
+const LOGO_EXTS = new Set(['.svg', '.png', '.webp', '.jpg', '.jpeg', '.ico']);
+
+function scanLogos(dir, urlPrefix) {
+  const out = {};
+  if (!fs.existsSync(dir)) return out;
+  for (const name of fs.readdirSync(dir)) {
+    const ext = path.extname(name).toLowerCase();
+    if (!LOGO_EXTS.has(ext)) continue;
+    const stem = path.basename(name, ext).trim();
+    if (!stem) continue;
+    // 同名文件优先保留 svg > png > webp > jpg
+    if (!out[stem] || ext === '.svg') out[stem] = urlPrefix + encodeURIComponent(name);
+  }
+  return out;
+}
+
+function listLogoEntries(dir, urlPrefix) {
+  if (!fs.existsSync(dir)) return [];
+  const entries = [];
+  for (const name of fs.readdirSync(dir)) {
+    const ext = path.extname(name).toLowerCase();
+    if (!LOGO_EXTS.has(ext)) continue;
+    const stem = path.basename(name, ext).trim();
+    if (!stem) continue;
+    const stat = fs.statSync(path.join(dir, name));
+    entries.push({
+      name: stem,
+      filename: name,
+      url: urlPrefix + encodeURIComponent(name),
+      size: stat.size,
+      mtime: stat.mtime.toISOString()
+    });
+  }
+  return entries.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+}
+
+function cleanLogoName(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/[/\\:*?"<>|\u0000-\u001f]+/g, '')
+    .replace(/\.+$/g, '')
+    .trim()
+    .slice(0, 64);
+}
 
 function send(res, status, body, headers) {
   const h = Object.assign({
@@ -86,14 +134,18 @@ function readBody(req) {
 }
 
 function serveStatic(res, urlPath) {
-  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  let rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  try { rel = decodeURIComponent(rel); } catch (e) { return send(res, 400, 'Bad path'); }
   let file;
+  let allowed = [PUBLIC, path.join(ROOT, 'lib')];
   if (rel === 'vendor/schema.js') file = path.join(ROOT, 'lib', 'schema.js');
   else if (rel === 'vendor/engine.js') file = path.join(ROOT, 'lib', 'engine.js');
-  else file = path.join(PUBLIC, rel);
+  else if (rel.startsWith('logos/custom/')) {
+    file = path.join(store.DIR_LOGOS, rel.slice('logos/custom/'.length));
+    allowed = [store.DIR_LOGOS];
+  } else file = path.join(PUBLIC, rel);
 
   // 目录穿越防护
-  const allowed = [PUBLIC, path.join(ROOT, 'lib')];
   const abs = path.resolve(file);
   if (!allowed.some((d) => abs.startsWith(path.resolve(d) + path.sep))) {
     return send(res, 403, 'Forbidden');
@@ -115,11 +167,8 @@ function serveStatic(res, urlPath) {
 async function handleApi(req, res, url) {
   const p = url.pathname;
   const method = req.method.toUpperCase();
-  if (!['GET', 'HEAD'].includes(method) && !access.sameOrigin(req)) {
-    return send(res, 403, { ok: false, error: '拒绝跨站管理请求' });
-  }
-  if (!access.publicRead(req, p) && !(p === '/api/session' && method === 'POST') && !access.authenticated(req)) {
-    return send(res, 401, { ok: false, error: '请使用服务启动时显示的管理口令登录' });
+  if (!['GET', 'HEAD'].includes(method) && !sameOrigin(req)) {
+    return send(res, 403, { ok: false, error: '拒绝跨站请求' });
   }
   if (['POST', 'PUT'].includes(method) && !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
     return send(res, 415, { ok: false, error: '请求必须使用 application/json' });
@@ -127,18 +176,81 @@ async function handleApi(req, res, url) {
   const body = (method === 'POST' || method === 'PUT') ? await readBody(req) : {};
   const seg = p.split('/').filter(Boolean); // ['api', ...]
 
-  if (p === '/api/session' && method === 'GET') return ok(res, { authenticated: access.authenticated(req) });
-  if (p === '/api/session' && method === 'POST') {
-    const cookie = access.login(req, body.token);
-    if (!cookie) return send(res, 401, { ok: false, error: '管理口令不正确' });
-    return send(res, 200, { ok: true, data: { authenticated: true } }, { 'Set-Cookie': cookie });
-  }
-  if (p === '/api/session' && method === 'DELETE') {
-    return send(res, 200, { ok: true, data: {} }, { 'Set-Cookie': access.logout(req) });
-  }
-
   if (p === '/api/health' && method === 'GET') {
     return ok(res, { name: 'RollBoard Studio', version: '1.0.0' });
+  }
+  if (p === '/api/logos' && method === 'GET') {
+    store.ensure();
+    return ok(res, {
+      custom: scanLogos(store.DIR_LOGOS, '/logos/custom/'),
+      builtin: scanLogos(path.join(PUBLIC, 'logos'), '/logos/'),
+      customList: listLogoEntries(store.DIR_LOGOS, '/logos/custom/'),
+      builtinList: listLogoEntries(path.join(PUBLIC, 'logos'), '/logos/')
+    });
+  }
+  if (p === '/api/logos/fetch-url' && method === 'POST') {
+    const rawUrl = String(body.url || '').trim();
+    let parsed;
+    try { parsed = new URL(rawUrl); } catch (e) { throw new Error('图片网址格式不正确'); }
+    if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('仅支持 http / https 图片网址');
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    let resp;
+    try {
+      resp = await fetch(parsed.href, {
+        signal: ctrl.signal,
+        headers: { 'User-Agent': 'RollBoardStudio/1.0' }
+      });
+    } finally { clearTimeout(timer); }
+    if (!resp.ok) throw new Error(`拉取图片失败：HTTP ${resp.status}`);
+    const ct = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const arrBuf = await resp.arrayBuffer();
+    if (arrBuf.byteLength > 8 * 1024 * 1024) throw new Error('图片超过 8 MB 限制');
+    const buf = Buffer.from(arrBuf);
+    let mime = ct.startsWith('image/') ? ct : '';
+    if (!mime) {
+      const ext = path.extname(parsed.pathname).toLowerCase();
+      mime = MIME[ext] || (buf.slice(0, 64).toString('utf8').includes('<svg') ? 'image/svg+xml' : '');
+    }
+    if (!mime || !mime.startsWith('image/')) throw new Error('该网址返回的不是图片文件');
+    const guessedName = cleanLogoName(decodeURIComponent(path.basename(parsed.pathname, path.extname(parsed.pathname))));
+    return ok(res, {
+      mime,
+      filename: guessedName,
+      dataUrl: `data:${mime};base64,${buf.toString('base64')}`
+    });
+  }
+  if (p === '/api/logos' && method === 'POST') {
+    store.ensure();
+    const name = cleanLogoName(body.name);
+    if (!name) throw new Error('请填写学校名称或简称');
+    const dataUrl = String(body.dataUrl || '');
+    const m = /^data:(image\/(?:png|svg\+xml|webp|jpeg));base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl);
+    if (!m) throw new Error('图片数据格式不受支持（仅支持 PNG / SVG / WebP / JPEG）');
+    const mime = m[1].toLowerCase();
+    const ext = mime === 'image/svg+xml' ? '.svg' : mime === 'image/webp' ? '.webp' : mime === 'image/jpeg' ? '.jpg' : '.png';
+    const buf = Buffer.from(m[2].replace(/\s+/g, ''), 'base64');
+    if (!buf.length || buf.length > 4 * 1024 * 1024) throw new Error('图片大小须在 1 B ~ 4 MB 之间');
+    // 若存在同名不同后缀的旧自定义校徽，先清理避免冲突
+    for (const oldExt of LOGO_EXTS) {
+      const oldFile = path.join(store.DIR_LOGOS, name + oldExt);
+      if (fs.existsSync(oldFile)) fs.unlinkSync(oldFile);
+    }
+    const filename = name + ext;
+    const target = path.resolve(path.join(store.DIR_LOGOS, filename));
+    if (!target.startsWith(path.resolve(store.DIR_LOGOS) + path.sep)) throw new Error('非法文件名');
+    fs.writeFileSync(target, buf);
+    return ok(res, { name, filename, url: '/logos/custom/' + encodeURIComponent(filename), size: buf.length });
+  }
+  if (seg[1] === 'logos' && seg[2] && method === 'DELETE') {
+    store.ensure();
+    const fname = decodeURIComponent(seg[2]);
+    if (fname.includes('/') || fname.includes('\\') || fname.includes('..')) throw new Error('非法文件名');
+    const target = path.resolve(path.join(store.DIR_LOGOS, fname));
+    if (!target.startsWith(path.resolve(store.DIR_LOGOS) + path.sep)) throw new Error('非法文件名');
+    if (!fs.existsSync(target)) return ok(res, { deleted: false });
+    fs.unlinkSync(target);
+    return ok(res, { deleted: true });
   }
 
   if (p === '/api/types' && method === 'GET') return ok(res, Adapters.listTypes());
@@ -260,8 +372,8 @@ server.listen(PORT, HOST, () => {
   console.log('  ╚══════════════════════════════════════════════════════╝');
   const port = server.address().port;
   const host = HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : (HOST.includes(':') ? `[${HOST}]` : HOST);
-  console.log(`  管理台   http://${host}:${port}/#admin=${encodeURIComponent(ADMIN_TOKEN)}`);
-  console.log(`  管理口令 ${ADMIN_TOKEN}`);
+  console.log(`  工作台   http://${host}:${port}/`);
+  console.log(`  配置中心 http://${host}:${port}/setup.html`);
   console.log(`  滚榜大屏 http://${host}:${port}/board.html`);
   console.log(`  数据目录 ${store.DATA}`);
   console.log('');

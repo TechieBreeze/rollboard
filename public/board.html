@@ -125,6 +125,14 @@
   <!-- 纯净模式下的操作提示浮层：短暂出现后自动消失 -->
   <div class="pure-hud" id="pureHud" hidden></div>
 
+  <!-- 开场全榜巡礼跳过提示 -->
+  <div class="pan-hud" id="panHud" hidden>
+    <span class="pan-dot"></span>
+    <span>正在纵览封榜榜单</span>
+    <span class="hud-sep">·</span>
+    <span>点击画面或按 <kbd>空格</kbd> / <kbd>→</kbd> 跳过</span>
+  </div>
+
   <!-- 快捷键帮助 -->
   <div class="help-mask" id="helpMask" hidden>
     <div class="help-card">
@@ -153,31 +161,88 @@
   </div>
 </div>
 
-<!-- 开场序幕（ICPC Resolver 的 splash screen） -->
+<!-- 开场序幕（全幅赛场大屏仪式页） -->
 <div class="splash" id="splash" hidden>
-  <div class="splash-inner">
-    <div class="splash-kicker">ICPC RESOLVER STYLE · ROLLBOARD STUDIO</div>
-    <h1 id="splashTitle">比赛</h1>
-    <div class="splash-meta" id="splashMeta"></div>
-    <div class="splash-rule"></div>
-    <p class="splash-desc">从封榜瞬间的榜单出发，自榜尾逐行揭晓每一个未知结果，<br>直到全部名次与奖项尘埃落定。</p>
-    <div class="splash-hint">按 <kbd>空格</kbd> 或点击任意处开始</div>
+  <div class="splash-backdrop" aria-hidden="true">
+    <div class="splash-spot splash-spot-l"></div>
+    <div class="splash-spot splash-spot-r"></div>
+    <div class="splash-watermark" id="splashWatermark">2026</div>
+    <div class="splash-grid"></div>
+    <div class="splash-frame"><i></i><i></i><i></i><i></i></div>
+  </div>
+  <div class="splash-layout">
+    <header class="splash-bar">
+      <div class="splash-brand"><span class="sb-dot"></span><span>FINAL STANDINGS · 颁奖与滚榜仪式</span></div>
+      <div class="splash-live" id="splashLive">FROZEN</div>
+    </header>
+
+    <main class="splash-hero">
+      <div class="splash-balloons" id="splashBalloons" aria-hidden="true"></div>
+      <h1 id="splashTitle">比赛</h1>
+      <p class="splash-tagline">封榜终局将启 · 每一份悬念即将揭晓</p>
+      <div class="splash-metrics" id="splashStats"></div>
+    </main>
+
+    <section class="splash-parade-wrap" id="splashParadeWrap" hidden aria-label="参赛高校巡礼">
+      <div class="splash-parade-track" id="splashParade"></div>
+    </section>
+
+    <footer class="splash-foot">
+      <div class="splash-cta-btn">
+        <span class="cta-tri" aria-hidden="true">▶</span>
+        <span>开启滚榜</span>
+      </div>
+      <div class="splash-hint">按 <kbd>空格</kbd> 或点击画面任意处</div>
+    </footer>
   </div>
 </div>
 
-<!-- 全屏奖项页（ICPC Resolver 的 award citation） -->
+<!-- 全屏奖项 / 一血播报舞台（ICPC Broadcast Ceremony） -->
 <div class="award-screen" id="awardScreen" hidden>
-  <div class="award-emblem" id="awardEmblem">★</div>
-  <div class="award-kicker" id="awardKicker">GOLD MEDAL</div>
-  <h2 id="awardTitle">金 奖</h2>
-  <div class="award-team" id="awardTeam">—</div>
-  <div class="award-org" id="awardOrg"></div>
-  <div class="award-citation" id="awardCitation"></div>
-  <div class="award-rank" id="awardRank"></div>
-  <div class="award-hint">按 → 或空格继续</div>
+  <div class="award-backdrop" aria-hidden="true">
+    <div class="award-glow"></div>
+    <div class="award-grid"></div>
+    <div class="award-beam"></div>
+  </div>
+  <div class="award-stage">
+    <div class="award-topbar">
+      <span class="award-contest" id="awardContest">—</span>
+      <span class="award-tag" id="awardTag">MEDAL CEREMONY</span>
+    </div>
+    <div class="award-hero">
+      <div class="award-crest-wrap">
+        <div class="award-ring" aria-hidden="true"></div>
+        <div class="award-emblem" id="awardEmblem">★</div>
+        <div class="award-corner" id="awardCorner" aria-hidden="true"></div>
+      </div>
+      <div class="award-heading">
+        <div class="award-kicker" id="awardKicker">GOLD MEDAL</div>
+        <h2 id="awardTitle">金 奖</h2>
+        <div class="award-fb-pills" id="awardFbPills" hidden></div>
+      </div>
+    </div>
+    <div class="award-identity">
+      <div class="award-team" id="awardTeam">—</div>
+      <div class="award-org-row">
+        <span class="award-org" id="awardOrg"></span>
+        <span class="award-group" id="awardGroup" hidden></span>
+      </div>
+      <div class="award-citation" id="awardCitation"></div>
+    </div>
+    <div class="award-metrics" id="awardMetrics"></div>
+    <div class="award-strip-wrap">
+      <div class="award-strip-label" id="awardStripLabel">本队赛题战绩全览</div>
+      <div class="award-strip" id="awardStrip"></div>
+    </div>
+    <div class="award-footer">
+      <div class="award-rank" id="awardRank"></div>
+      <div class="award-hint">按 <kbd>→</kbd> 或 <kbd>空格</kbd> 继续 · 点击画面继续 · <kbd>Esc</kbd> 返回榜单</div>
+    </div>
+  </div>
 </div>
 
 <script src="/js/api.js"></script>
+<script src="/js/logos.js"></script>
 <script src="/js/theme-ui.js"></script>
 <script src="/js/keys.js"></script>
 <script src="/js/board.js"></script>

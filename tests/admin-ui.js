@@ -7,7 +7,7 @@ const mock = require('./mock-oj');
 const base = process.env.ROLLBOARD_BASE || 'http://127.0.0.1:5173';
 const out = process.env.ROLLBOARD_QA_OUT || path.resolve(__dirname, '../data/ui-shots/admin');
 (async () => {
-  if (!process.env.ROLLBOARD_ADMIN_TOKEN || !process.env.ROLLBOARD_DATA) throw new Error('test:admin 需要 ROLLBOARD_ADMIN_TOKEN 与独立的 ROLLBOARD_DATA');
+  if (!process.env.ROLLBOARD_DATA) throw new Error('test:admin 需要独立的 ROLLBOARD_DATA');
   const browser = await openBrowser(base);
   const oj = mock.createServer();
   await new Promise(r => oj.listen(0, '127.0.0.1', r));
@@ -17,9 +17,9 @@ const out = process.env.ROLLBOARD_QA_OUT || path.resolve(__dirname, '../data/ui-
   const input = (id, value) => evaluate(`document.getElementById(${JSON.stringify(id)}).value=${JSON.stringify(value)};document.getElementById(${JSON.stringify(id)}).dispatchEvent(new Event('input',{bubbles:true}));`);
   try {
     await browser.viewport(1440, 1000);
-    await browser.navigate('/#admin=' + encodeURIComponent(process.env.ROLLBOARD_ADMIN_TOKEN));
+    await browser.navigate('/');
     await browser.until("document.getElementById('fileCount').textContent==='1'");
-    assert.equal(await evaluate('location.hash'), ''); checks.push('管理链接登录及口令清理');
+    checks.push('免登录直进工作台');
     await input('fileSearch', 'does-not-exist');
     assert.ok(await evaluate("document.querySelector('#fileTable .empty').textContent.includes('没有匹配')"));
     await input('fileSearch', '');
@@ -82,14 +82,6 @@ const out = process.env.ROLLBOARD_QA_OUT || path.resolve(__dirname, '../data/ui-
       }
     }
     checks.push('375 / 768 / 1440 双主题布局、表单标签、窄屏保存入口');
-    await click('adminSessionBtn'); await browser.until("location.pathname==='/board.html'");
-    await browser.until('window.__steps && window.__steps.length>0');
-    await browser.navigate('/'); await browser.until("!!document.querySelector('dialog[open]')");
-    await evaluate("document.querySelector('dialog input').value='wrong';document.querySelector('dialog form').requestSubmit()");
-    await browser.until("document.querySelector('.login-error').textContent.includes('不正确')");
-    await evaluate(`document.querySelector('dialog input').value=${JSON.stringify(process.env.ROLLBOARD_ADMIN_TOKEN)};document.querySelector('dialog form').requestSubmit()`);
-    await browser.until("!document.querySelector('dialog') && document.getElementById('fileCount').textContent!=='—'");
-    checks.push('退出至只读大屏、登录表单错误反馈与重试');
     await browser.screenshot(path.join(out, 'workspace-final.png'));
     assert.deepEqual(browser.errors, []);
     console.log(JSON.stringify({ summary: { checks, layouts: layouts.length, errors: browser.errors, screenshots: out }, layouts }, null, 2));

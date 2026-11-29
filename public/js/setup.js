@@ -283,6 +283,7 @@
   /* ------------------------------ 绑定 ------------------------------ */
   function bind() {
     document.querySelectorAll('.setup-main input, .setup-main select').forEach((el) => {
+      if (el.closest('#logos')) return;
       el.addEventListener('input', () => markDirty());
       el.addEventListener('change', () => markDirty());
     });
@@ -311,7 +312,6 @@
   async function init() {
     bind();
     try {
-      if (!await API.ensureAdmin()) { toast('请使用服务启动时的管理链接打开配置中心', true); return; }
       cfg = await API.get('/api/config');
     } catch (e) {
       toast('配置读取失败：' + e.message, true);

@@ -27,6 +27,7 @@
       <a class="setup-nav-item" href="#medals"><span class="ni">03</span> 奖牌名额</a>
       <a class="setup-nav-item" href="#board"><span class="ni">04</span> 播放默认值</a>
       <a class="setup-nav-item" href="#keys"><span class="ni">05</span> 快捷键</a>
+      <a class="setup-nav-item" href="#logos"><span class="ni">06</span> 校徽管理</a>
     </nav>
     <a class="side-back" href="/">← 返回比赛工作台</a>
   </aside>
@@ -38,7 +39,6 @@
         <p>连接比赛系统，设置奖牌名额与现场播放偏好。</p>
       </div>
       <div class="topbar-actions">
-        <button class="btn btn-ghost" id="adminSessionBtn" type="button">登录</button>
         <button class="btn" id="themeBtnTop" title="切换深色 / 浅色主题（T）">◐ 浅色</button>
         <a class="btn btn-primary btn-lg" href="/">返回工作台</a>
       </div>
@@ -172,6 +172,82 @@
         <div id="keyList" class="key-list"></div>
       </div>
     </section>
+
+    <!-- 校徽管理 -->
+    <section class="section" id="logos">
+      <div class="sec-head">
+        <div>
+          <h2>校徽管理</h2>
+          <p>上传本地图片或输入图片网址，自动去除轮廓外背景（保留内部白色）并裁掉多余留白，保存到本机 <code>data/logos/</code> 目录。</p>
+        </div>
+      </div>
+      <div class="panel logo-panel">
+        <div class="form-grid">
+          <label class="field">
+            <span>学校名称或简称 <em>（与榜单单位名一致即可自动匹配，如「华东理工大学」）</em></span>
+            <input id="logoName" placeholder="例如 华东理工大学 或 ECUST" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>从图片网址拉取 <em>（服务端代拉，无跨域限制）</em></span>
+            <div class="inline">
+              <input id="logoUrl" type="url" placeholder="https://.../school-logo.png" autocomplete="off">
+              <button class="btn" id="logoFetchUrlBtn" type="button">拉取</button>
+            </div>
+          </label>
+        </div>
+
+        <label class="dropzone logo-dropzone" id="logoDropzone" for="logoFile" tabindex="0" role="button">
+          <input id="logoFile" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg" class="visually-hidden" tabindex="-1">
+          <div class="dz-icon">⇪</div>
+          <div><strong>选择或拖入校徽图片</strong>（PNG / JPG / WebP / SVG）</div>
+          <div class="dz-hint">支持实底白底图片：仅清除外轮廓以外的背景，校徽内部白色完整保留</div>
+        </label>
+
+        <div class="logo-proc-bar">
+          <label class="ctl-check"><input type="checkbox" id="logoRemoveBg" checked> 去除轮廓外背景（保留内部白色）</label>
+          <label class="ctl-check"><input type="checkbox" id="logoTrim" checked> 自动裁掉周围留白</label>
+          <label class="logo-tol">
+            <span>去背景容差 <b id="logoTolVal">32</b></span>
+            <input type="range" id="logoTol" min="5" max="80" value="32">
+          </label>
+        </div>
+
+        <div class="logo-preview-box" id="logoPreviewBox" hidden>
+          <div class="lp-item">
+            <span>原图</span>
+            <div class="lp-stage lp-checker"><img id="logoOrigImg" alt="原图预览"></div>
+          </div>
+          <div class="lp-item">
+            <span>处理后 · 深色大屏预览</span>
+            <div class="lp-stage lp-dark"><img id="logoOutDark" alt="深色大屏预览"></div>
+          </div>
+          <div class="lp-item">
+            <span>处理后 · 浅色大屏预览</span>
+            <div class="lp-stage lp-light"><img id="logoOutLight" alt="浅色大屏预览"></div>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-primary" id="logoSaveBtn" type="button" disabled>保存到本地校徽库</button>
+          <button class="btn btn-ghost" id="logoClearBtn" type="button">清空当前图片</button>
+          <span class="logo-meta-hint" id="logoMetaHint">选择本地图片或输入网址后可实时预览去背景与裁边效果</span>
+        </div>
+
+        <div class="logo-lib-block">
+          <div class="logo-lib-head">
+            <h4>自定义校徽库（<code>data/logos/</code> · 最高优先级）</h4>
+            <span id="customLogoCount">0 个</span>
+          </div>
+          <div class="logo-grid" id="customLogoGrid"></div>
+        </div>
+
+        <details class="logo-builtin-details">
+          <summary>内置离线高校校徽（<span id="builtinLogoCount">0</span> 所）</summary>
+          <div class="logo-grid" id="builtinLogoGrid"></div>
+        </details>
+      </div>
+    </section>
+
     <div class="save-dock" role="region" aria-label="保存配置">
       <span id="saveState" role="status">配置已保存</span>
       <div class="actions"><button class="btn btn-ghost" id="resetCfgBtn">恢复默认</button><button class="btn btn-primary" id="saveCfgBtn">保存配置 <kbd>Ctrl S</kbd></button></div>
@@ -204,5 +280,6 @@
 <script src="/js/keys.js"></script>
 <script src="/js/admin.js"></script>
 <script src="/js/setup.js"></script>
+<script src="/js/logo-manager.js"></script>
 </body>
 </html>

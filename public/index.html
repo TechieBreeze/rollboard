@@ -26,7 +26,8 @@
       <a class="nav-item active" href="#files"><span class="ni">01</span> 数据文件</a>
       <a class="nav-item" href="#quick"><span class="ni">02</span> 拉取比赛</a>
       <a class="nav-item" href="#import"><span class="ni">03</span> 导入数据</a>
-      <a class="nav-item" href="#schema"><span class="ni">04</span> 格式参考</a>
+      <a class="nav-item" href="#guide"><span class="ni">04</span> 使用指引</a>
+      <a class="nav-item" href="#schema"><span class="ni">05</span> 格式参考</a>
       <a class="nav-item" href="/setup.html"><span class="ni">⚙</span> 配置中心</a>
     </nav>
     <div class="side-foot">
@@ -44,7 +45,7 @@
         <p>准备比赛数据，检查成绩，然后进入现场滚榜。</p>
       </div>
       <div class="topbar-actions">
-        <button class="btn btn-ghost" id="adminSessionBtn" type="button">登录</button>
+        <a class="btn btn-ghost" href="#guide" id="guideJumpBtn" title="查看办赛滚榜完整操作指引">使用指引</a>
         <button class="btn" id="themeBtnTop" title="切换深色 / 浅色主题（T）">◐ 浅色</button>
         <a class="btn" href="/setup.html" title="数据源、默认值、快捷键等全部可调项">⚙ 配置</a>
         <a class="btn btn-primary btn-lg" id="openBoard" href="/board.html" target="_blank">打开滚榜大屏 ↗</a>
@@ -56,6 +57,43 @@
       <div><span class="summary-number" id="pendingCount">—</span><span>条待揭晓提交</span></div>
       <div><span class="summary-number" id="sourceCount">—</span><span>个数据源</span></div>
     </div>
+
+    <section class="quickstart-card" id="quickstartCard" aria-label="办赛快速上手指引">
+      <div class="qs-head">
+        <div class="qs-title-wrap">
+          <span class="qs-badge">办赛指引</span>
+          <strong>4 步完成现场滚榜</strong>
+          <span class="qs-progress" id="qsProgress">按步骤准备数据，零失误上大屏</span>
+        </div>
+        <div class="qs-head-actions">
+          <a class="link-btn" href="#guide">展开完整手册 ↓</a>
+          <button class="link-btn" id="qsToggleBtn" type="button" aria-expanded="true">收起</button>
+        </div>
+      </div>
+      <div class="qs-steps" id="qsSteps">
+        <a class="qs-step" id="qsStep1" href="/setup.html#sources">
+          <div class="qs-step-top"><span class="qs-num">01</span><span class="qs-state" data-qs-state="1">待配置</span></div>
+          <b>连接 OJ 数据源</b>
+          <span>在配置中心填 DOMjudge / HOJ 地址与默认奖牌线</span>
+        </a>
+        <a class="qs-step" id="qsStep2" href="#quick">
+          <div class="qs-step-top"><span class="qs-num">02</span><span class="qs-state" data-qs-state="2">待拉取</span></div>
+          <b>拉取并核对校验</b>
+          <span>DOMjudge 填 jury/admin 凭据，确认校验为「一致」</span>
+        </a>
+        <a class="qs-step" id="qsStep3" href="#files">
+          <div class="qs-step-top"><span class="qs-num">03</span><span class="qs-state" data-qs-state="3">建议</span></div>
+          <b>下载离线备份</b>
+          <span>导出 .rboard.json 留档，断网环境也能独立滚榜</span>
+        </a>
+        <a class="qs-step" id="qsStep4" href="/board.html" target="_blank">
+          <div class="qs-step-top"><span class="qs-num">04</span><span class="qs-state" data-qs-state="4">就绪</span></div>
+          <b>全屏纯净滚榜</b>
+          <span>大屏按 P 纯净 + F 全屏，空格播放、. / , 调速</span>
+        </a>
+      </div>
+    </section>
+
     <section class="section" id="files">
       <div class="sec-head">
         <div><h2>数据文件</h2><p>选择一场比赛，检查校验结果后打开大屏。</p></div>
@@ -138,6 +176,161 @@
       </div>
     </section>
     </div>
+    <section class="section" id="guide">
+      <div class="sec-head">
+        <div>
+          <h2>办赛滚榜详细指引</h2>
+          <p>面向 ACM 集训队现场办赛的操作手册：涵盖 DOMjudge / HOJ 接入、赛前检查、大屏操控与常见故障排查。</p>
+        </div>
+        <a class="btn btn-ghost" href="/setup.html#keys">自定义快捷键 ↗</a>
+      </div>
+      <div class="panel guide-panel">
+        <div class="guide-tabs" role="tablist" aria-label="指引分类">
+          <button class="guide-tab active" type="button" role="tab" aria-selected="true" data-guide-tab="workflow">办赛全流程</button>
+          <button class="guide-tab" type="button" role="tab" aria-selected="false" data-guide-tab="oj">DOMjudge / HOJ 接入</button>
+          <button class="guide-tab" type="button" role="tab" aria-selected="false" data-guide-tab="live">大屏操控与规则</button>
+          <button class="guide-tab" type="button" role="tab" aria-selected="false" data-guide-tab="faq">常见问题排查</button>
+        </div>
+
+        <!-- Tab 1: 办赛全流程 -->
+        <div class="guide-pane" data-guide-pane="workflow">
+          <div class="guide-flow">
+            <div class="gf-card">
+              <div class="gf-step">STEP 1 · 赛前配置</div>
+              <h3>配置 OJ 与奖牌名额</h3>
+              <p>前往 <a href="/setup.html#sources">配置中心 → 数据源</a> 新增本场使用的 OJ。DOMjudge 填 Web 根地址（如 <code>http://127.0.0.1</code>），工具会自动探测 <code>/api/v4</code>。</p>
+              <p>同步在 <a href="/setup.html#medals">奖牌与范围</a> 设好金 / 银 / 铜名额（建议先与裁判长核对打星队是否计奖）。</p>
+            </div>
+            <div class="gf-card">
+              <div class="gf-step">STEP 2 · 赛后拉取</div>
+              <h3>拉取比赛并做交叉校验</h3>
+              <p>封榜比赛结束且判题清空后，回到 <a href="#quick">拉取比赛</a> 选好数据源，点「列表」或直接填比赛 ID。DOMjudge 必须填写 <b>jury / admin</b> 账号密码才能读取封榜后提交。</p>
+              <p>先点「测试连接」，再点「拉取并生成滚榜文件」，确认上方列表校验状态显示为绿色 <b>一致</b>。</p>
+            </div>
+            <div class="gf-card">
+              <div class="gf-step">STEP 3 · 彩排备份</div>
+              <h3>导出离线文件并提前试滚</h3>
+              <p>在 <a href="#files">数据文件</a> 点「下载」保存 <code>.rboard.json</code>，拷到现场电脑即可完全脱离 OJ 和网络播放。</p>
+              <p>点「滚榜」提前试跑：按 <kbd>Alt</kbd> + <kbd>→</kbd> 抽查一血与奖牌页，按 <kbd>P</kbd> 纯净模式 + <kbd>F</kbd> 全屏确认投影比例与字体清晰度。</p>
+            </div>
+            <div class="gf-card">
+              <div class="gf-step">STEP 4 · 现场投屏</div>
+              <h3>局域网投屏与正式开滚</h3>
+              <p>服务默认只监听本机 <code>127.0.0.1</code>；若需局域网另一台电脑投屏，启动时加 <code>HOST=0.0.0.0 PORT=8080 npm start</code>。</p>
+              <p>投屏端直接打开 <code>/board.html?id=...</code> 即可播放，建议仅在受信任的赛场内网开放。</p>
+            </div>
+          </div>
+
+          <div class="checklist-box">
+            <div class="checklist-head">
+              <div>
+                <h4>赛前现场核对清单</h4>
+                <p>勾选进度会自动保存在当前浏览器，方便交接核对。</p>
+              </div>
+              <div class="checklist-meta">
+                <span id="checklistStat">已完成 0 / 6</span>
+                <button class="link-btn" id="checklistReset" type="button">重置清单</button>
+              </div>
+            </div>
+            <div class="checklist-grid" id="guideChecklist">
+              <label class="check-item"><input type="checkbox" data-check-id="judging-done"><span>确认 OJ 所有提交已判题完毕（无积压 PENDING / 重判完成）</span></label>
+              <label class="check-item"><input type="checkbox" data-check-id="validation-ok"><span>拉取后核对交叉校验为「一致」，队伍数与题目数无误</span></label>
+              <label class="check-item"><input type="checkbox" data-check-id="medals-starred"><span>核对金 / 银 / 铜名额及打星队伍标识（打星默认不占正式名次与奖牌）</span></label>
+              <label class="check-item"><input type="checkbox" data-check-id="backup-json"><span>已下载 <code>.rboard.json</code> 离线备份，防止现场断网或 OJ 异常</span></label>
+              <label class="check-item"><input type="checkbox" data-check-id="screen-rehearsal"><span>投影仪已试开纯净模式（<code>P</code>）+ 全屏（<code>F</code>），确认深浅主题（<code>T</code>）与音量</span></label>
+              <label class="check-item"><input type="checkbox" data-check-id="rehearsal-keys"><span>已熟悉 <code>空格</code> 播放、<code>.</code>/<code>,</code> 调速与 <code>Alt+→</code> 跳荣誉页等快捷键</span></label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: DOMjudge / HOJ 接入 -->
+        <div class="guide-pane" data-guide-pane="oj" hidden>
+          <div class="guide-two">
+            <div class="guide-block">
+              <h3>DOMjudge（v4 / Contest API）</h3>
+              <ul class="guide-list">
+                <li><b>Base URL</b>：填写 DOMjudge Web 服务根地址，例如 <code>http://127.0.0.1</code> 或 <code>http://10.0.0.5:8080</code>，自动探测 <code>/api/v4</code> 与 <code>/api</code>。</li>
+                <li><b>权限要求</b>：拉取 <code>submissions</code>、<code>judgements</code>、官方 <code>scoreboard</code> 需具备 <b>jury</b> 或 <b>admin</b> 角色的 HTTP Basic 账号密码；密码仅存于浏览器 <code>sessionStorage</code>，绝不落盘。</li>
+                <li><b>封榜与边界规则</b>：按交题时间划界（封榜前交题即使封榜后判完也计入初始榜）；重判自动取最新有效判定（<code>valid=1</code>）；<code>CE / PE / SE</code> 等无罚时判定不加 20 分钟罚时。</li>
+                <li><b>打星与隐藏队</b>：分组名含 <code>star / 打星 / 观众 / guest / unofficial / 外卡</code> 自动标记打星；隐藏队伍默认过滤（如需包含可在 <a href="/setup.html#medals">配置中心</a> 勾选）。</li>
+                <li><b>官方交叉校验</b>：自动拉取 DOMjudge jury 榜单，逐队核对最终过题数与总罚时，保证滚榜结果与官方终榜完全一致。</li>
+              </ul>
+            </div>
+            <div class="guide-block">
+              <h3>HOJ 与离线 JSON 导入</h3>
+              <ul class="guide-list">
+                <li><b>HOJ 匿名接入</b>：直接调用 HOJ 自带匿名滚榜接口（<code>get-contest-scroll-board-info</code> / <code>submission</code>），<b>无需账号密码</b>。</li>
+                <li><b>HOJ 手动封榜注意</b>：HOJ 接口不返回比赛结束时间；若需在配置中心手动填「结束前 N 分钟封榜」，必须同时填写「实际比赛时长（分钟，如 300）」。</li>
+                <li><b>HOJ 列表为空</b>：不同版本列表路径有差异，直接在「比赛 ID / CID」填入数字 CID 并点「测试连接」验证即可。</li>
+                <li><b>离线 JSON 导入</b>：无直连条件时，可将已导出的 <code>.rboard.json</code>、DOMjudge 多端点汇总 JSON 或 HOJ <code>{ info, submissions }</code> 拖入 <a href="#import">导入数据</a> 区自动识别。</li>
+                <li><b>自定义学校校徽</b>：内置常见中国高校离线校徽；如需新增或处理任意学校校徽，可前往 <a href="/setup.html#logos">配置中心 → 校徽管理</a> 上传图片或粘贴图片网址，自动去除轮廓外背景（保留内部白色）并裁掉周围留白，刷新大屏立即生效。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: 大屏操控与规则 -->
+        <div class="guide-pane" data-guide-pane="live" hidden>
+          <div class="guide-two">
+            <div class="guide-block">
+              <h3>现场常用快捷键</h3>
+              <div class="shortcut-grid">
+                <div><kbd>空格</kbd><span>播放 / 暂停</span></div>
+                <div><kbd>→</kbd> / <kbd>←</kbd><span>下一步 / 上一步</span></div>
+                <div><kbd>.</kbd> / <kbd>,</kbd><span>加速 / 减速一档</span></div>
+                <div><kbd>P</kbd><span>纯净模式（现场推荐）</span></div>
+                <div><kbd>F</kbd><span>全屏切换</span></div>
+                <div><kbd>T</kbd><span>切换深色 / 浅色主题</span></div>
+                <div><kbd>Ctrl</kbd>+<kbd>→</kbd> / <kbd>←</kbd><span>跳到下 / 上一个揭晓</span></div>
+                <div><kbd>Alt</kbd>+<kbd>→</kbd><span>跳到下一个荣誉时刻</span></div>
+                <div><kbd>Alt</kbd>+<kbd>↓</kbd><span>跳到下一支队伍</span></div>
+                <div><kbd>R</kbd> / <kbd>E</kbd><span>回到封榜 / 直达终榜</span></div>
+                <div><kbd>S</kbd> / <kbd>H</kbd><span>设置抽屉 / 快捷键帮助</span></div>
+                <div><kbd>Esc</kbd><span>退出纯净模式 / 关浮层</span></div>
+              </div>
+              <p class="guide-tip">所有键位均采用物理键码，中文输入法下也能准确触发；可在 <a href="/setup.html#keys">配置中心 → 快捷键</a> 自由改键。</p>
+            </div>
+            <div class="guide-block">
+              <h3>滚榜推进与播报规则</h3>
+              <ul class="guide-list">
+                <li><b>焦点行逐行上扫</b>：焦点从榜尾第 N 行起步并稳定锚定在屏幕偏下，观众视线无需上下追逐。</li>
+                <li><b>先定位、再揭晓</b>：先高亮该队最靠前的待揭晓题格，下一步揭晓结果；若过题引起名次上升，上升行从前景平滑滑至新名次，焦点留在原行交接给补位队。</li>
+                <li><b>打星队排位</b>：打星队按实际成绩排在真实位置、名次列显示 <code>*</code>，默认不占用正式队伍连续名次与奖牌名额（可在大屏设置抽屉临时切换）。</li>
+                <li><b>一血与奖牌播报</b>：当某队在焦点行无待揭晓题格时进入收尾——全场比赛的一血（含封榜前与封榜后）与金银铜奖分步依次播报，<b>先一血、后奖牌</b>，互不覆盖。</li>
+                <li><b>防误触保护</b>：滚榜大屏默认锁定普通鼠标滚轮防止镜头跑偏；按住 <kbd>Ctrl</kbd> + 滚轮可正常缩放页面适配投影仪。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: 常见问题排查 -->
+        <div class="guide-pane" data-guide-pane="faq" hidden>
+          <div class="faq-list">
+            <details class="faq-item" open>
+              <summary>DOMjudge 拉取提示 401，或拉不到封榜后的提交？</summary>
+              <p>DOMjudge 匿名或普通参赛账号只能看到封榜前榜单。请在「拉取比赛」填写具备 <b>jury</b> 或 <b>admin</b> 角色的账号密码（建议在 DOMjudge 后台建一个仅带 <code>jury + api_reader</code> 角色的专用账号）。</p>
+            </details>
+            <details class="faq-item">
+              <summary>拉取后待揭示提交为 0，或提示「未配置封榜时长」？</summary>
+              <p>通常是因为 OJ 比赛未设置 <code>scoreboard_freeze_duration</code>。请到 <a href="/setup.html#defaults">配置中心 → 拉取默认值</a> 填写「默认封榜时刻（结束前 N 分钟，如 60）」后重新拉取，不会改动 OJ 上的真实配置。</p>
+            </details>
+            <details class="faq-item">
+              <summary>交叉校验显示「有差异」怎么办？</summary>
+              <p>先展开拉取结果里的差异明细逐队核对，常见原因：① DOMjudge 刚修改过数据或重判，榜单缓存未刷新（可执行 <code>domjudge:refresh-cache</code>）；② 拉取时仍有未判完的提交；③ 手动覆盖了封榜或隐藏队参数。文件本身仍可用于滚榜。</p>
+            </details>
+            <details class="faq-item">
+              <summary>现场投影仪下题目列太挤，或者文字偏小？</summary>
+              <p>按 <kbd>P</kbd> 进入纯净模式（隐藏顶栏、状态条与控制条并放大字号行高），再按 <kbd>F</kbd> 全屏；如需整体缩放比例，按住 <kbd>Ctrl</kbd> + 鼠标滚轮即可调节。</p>
+            </details>
+            <details class="faq-item">
+              <summary>多人交接办赛时，怎么把准备好的比赛迁到现场电脑？</summary>
+              <p>预处理后的比赛保存在 <code>data/contests/*.rboard.json</code>，也可在主页直接点「下载」。把该文件拷到任意装有 Node ≥ 18 的现场电脑并导入，即可完全脱离 OJ 与网络离线滚榜。</p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="schema">
       <div class="sec-head"><div><h2>数据格式参考</h2><p>需要手动处理数据时，可展开查看字段说明。</p></div></div>
       <details class="panel schema-panel"><summary>rollboard/1 字段与示例</summary>

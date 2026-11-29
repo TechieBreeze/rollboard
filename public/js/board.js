@@ -7,6 +7,7 @@
   let data = null, steps = [], cursor = -1, playing = false, timer = null;
   let rowEls = new Map(), cellEls = new Map(), metaEls = new Map();
   let audioCtx = null, finaleShown = false, splashActive = false;
+  let introPanning = false, introPanRaf = 0;
   let displayedFrame = null, displayedOrder = [], highlighted = { rows: [], cells: [] };
   let pureMode = false, drawerOpen = false, helpOpen = false;
   let prevFocusTeamId = null;    // 上一次的焦点队伍，用于判断是否需要触发光扫
@@ -73,6 +74,12 @@
     if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
     requestAnimationFrame(() => {
       measureMetrics();
+      if (splashActive) {
+        const wrap = $('tableWrap');
+        if (wrap) wrap.scrollTop = 0;
+        lastScrollTarget = 0;
+        return;
+      }
       const focusTr = displayedFrame && rowEls.get(displayedFrame.focusTeamId);
       if (focusTr) {
         anchorFocusRow(focusTr, displayedFrame.focusPosition);
@@ -208,20 +215,174 @@
   }
 
   function openSplash() {
-    $('splashTitle').textContent = data.meta.title || '滚榜';
+    stopIntroPan();
+    const title = data.meta.title || '滚榜仪式';
+    $('splashTitle').textContent = title;
+    const yearMatch = /\b(20\d{2})\b/.exec(title) || /\b(20\d{2})\b/.exec(data.meta.startTime || '');
+    if ($('splashWatermark')) $('splashWatermark').textContent = yearMatch ? yearMatch[1] : 'FINAL';
+
+    const uniqueOrgs = new Set((data.teams || []).map((t) => String(t.org || '').trim()).filter(Boolean));
+    const freezeMin = Math.round((data.meta.freezeSec || 0) / 60);
+    if ($('splashLive')) {
+      const parts = [];
+      if (uniqueOrgs.size > 1) parts.push(`${uniqueOrgs.size} 所高校`);
+      if (freezeMin > 0) parts.push(`FREEZE ${E.formatClock(data.meta.freezeSec)}`);
+      $('splashLive').textContent = parts.join('  ·  ') || 'FINAL STANDINGS';
+    }
+
+    // 真实赛题气球色带
+    const bEl = $('splashBalloons');
+    if (bEl) {
+      bEl.innerHTML = (data.problems || []).map((p) =>
+        `<span class="sp-balloon" style="--pc:${esc(p.color || '#3b82f6')}" title="${esc(p.name || p.label)}">${esc(p.label)}</span>`
+      ).join('');
+    }
+
+    // 杂志级数据通栏
     const medals = data.meta.medals || {};
-    $('splashMeta').textContent = `${data.teams.length} 支队伍 · ${data.problems.length} 道题目 · ` +
-      `封榜于第 ${Math.round((data.meta.freezeSec || 0) / 60)} 分钟 · ` +
-      `金 ${medals.gold || 0} / 银 ${medals.silver || 0} / 铜 ${medals.bronze || 0}`;
+    const g = Number(medals.gold) || 0, si = Number(medals.silver) || 0, b = Number(medals.bronze) || 0;
+    const pendingCells = new Set((data.submissions || []).map((s) => s.teamId + '\u0000' + s.problemId)).size;
+    const statsEl = $('splashStats');
+    if (statsEl) {
+      const medalHtml = (g || si || b)
+        ? `<div class="sm-medals"><span class="sm-m-g">${g}</span><span class="sm-sep">/</span><span class="sm-m-s">${si}</span><span class="sm-sep">/</span><span class="sm-m-b">${b}</span></div>`
+        : `<b class="sm-v">—</b>`;
+      statsEl.innerHTML = `
+        <div class="sm-item"><b class="sm-v">${data.teams.length}</b><span class="sm-k">参赛队伍</span></div>
+        <div class="sm-item"><b class="sm-v">${data.problems.length}</b><span class="sm-k">竞赛题目</span></div>
+        <div class="sm-item"><b class="sm-v">${pendingCells}</b><span class="sm-k">待揭晓悬念</span></div>
+        <div class="sm-item">${medalHtml}<span class="sm-k">金 / 银 / 铜</span></div>
+      `;
+    }
+
+    // 参赛高校校徽巡礼带（提取本场有校徽的学校无缝滚动展示）
+    const paradeWrap = $('splashParadeWrap');
+    const paradeTrack = $('splashParade');
+    if (paradeWrap && paradeTrack && window.RollLogos) {
+      const seen = new Set();
+      const schools = [];
+      for (const t of data.teams || []) {
+        const org = String(t.org || '').trim();
+        if (!org || seen.has(org)) continue;
+        const url = window.RollLogos.resolve(t);
+        if (!url) continue;
+        seen.add(org);
+        schools.push({ org, url });
+      }
+      if (schools.length >= 3) {
+        const rowHtml = schools.map((sc) =>
+          `<div class="sp-school"><img src="${esc(sc.url)}" alt="${esc(sc.org)}"><span>${esc(sc.org)}</span></div>`
+        ).join('');
+        // 拼两份实现无缝循环巡礼
+        paradeTrack.innerHTML = rowHtml + rowHtml;
+        paradeWrap.hidden = false;
+      } else {
+        paradeWrap.hidden = true;
+      }
+    }
+
+    // 开场前将榜单视角复位到最顶部，关闭序幕后从榜首缓慢下滚至榜尾开始滚榜
+    pendingScroll = null;
+    if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
+    const wrap = $('tableWrap');
+    if (wrap) wrap.scrollTop = 0;
+    lastScrollTarget = 0;
     $('splash').hidden = false;
     splashActive = true;
   }
-  function closeSplash() {
-    // 以元素可见性为准，避免标志与 DOM 状态不同步导致后续按键失效
+
+  function closeSplash(withIntroPan) {
     const wasActive = splashActive;
     splashActive = false;
     $('splash').hidden = true;
+    if (wasActive && withIntroPan && data && steps.length) {
+      startIntroPan();
+    }
     return wasActive;
+  }
+
+  /** 计算某个焦点槽位对应的目标 scrollTop */
+  function computeAnchorScroll(focusPosition) {
+    if (!viewH) measureMetrics();
+    if (!viewH) return 0;
+    const pos = focusPosition || 1;
+    const rowTop = headH + (pos - 1) * rowH;
+    const targetBottom = viewH * ANCHOR_RATIO;
+    const delta = (rowTop + rowH) - targetBottom;
+    const minScroll = Math.max(0, rowTop + rowH - viewH + 4);
+    const maxScroll = Math.max(0, rowTop - headH - 4);
+    let want = delta;
+    if (want > maxScroll) want = maxScroll;
+    if (want < minScroll) want = minScroll;
+    return Math.max(0, want);
+  }
+
+  function stopIntroPan() {
+    introPanning = false;
+    if (introPanRaf) { cancelAnimationFrame(introPanRaf); introPanRaf = 0; }
+    const hudEl = $('panHud');
+    if (hudEl) hudEl.hidden = true;
+  }
+
+  /** 开场全榜巡礼：从榜首（顶部）缓慢平滑滚动到榜尾焦点位，然后自动开始滚榜；期间随时可跳过 */
+  function startIntroPan() {
+    stopIntroPan();
+    const wrap = $('tableWrap');
+    if (!wrap || !data || !data.teams.length) return;
+    invalidateMetrics();
+    measureMetrics();
+    pendingScroll = null;
+    if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
+
+    const startY = 0;
+    const maxPossible = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+    const endY = Math.min(maxPossible, computeAnchorScroll(data.teams.length));
+    wrap.scrollTop = startY;
+    lastScrollTarget = startY;
+
+    if (endY <= 8) {
+      play();
+      return;
+    }
+
+    // 速度平缓舒适：约 150px/s，总时长限制在 3.2s ~ 8.5s
+    const duration = Math.max(3200, Math.min(8500, Math.round(endY / 150 * 1000)));
+    const t0 = performance.now();
+    introPanning = true;
+    const hudEl = $('panHud');
+    if (hudEl) hudEl.hidden = false;
+
+    const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+    const tick = (now) => {
+      if (!introPanning) return;
+      const p = Math.min(1, (now - t0) / duration);
+      const y = startY + (endY - startY) * easeInOut(p);
+      wrap.scrollTop = y;
+      lastScrollTarget = y;
+      if (p < 1) {
+        introPanRaf = requestAnimationFrame(tick);
+      } else {
+        stopIntroPan();
+        wrap.scrollTop = endY;
+        lastScrollTarget = endY;
+        play();
+      }
+    };
+    introPanRaf = requestAnimationFrame(tick);
+  }
+
+  function skipIntroPan(autoStart) {
+    if (!introPanning) return false;
+    const wrap = $('tableWrap');
+    stopIntroPan();
+    if (wrap && data) {
+      const maxPossible = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+      const endY = Math.min(maxPossible, computeAnchorScroll(data.teams.length));
+      wrap.scrollTop = endY;
+      lastScrollTarget = endY;
+    }
+    if (autoStart) play();
+    return true;
   }
 
   /* ------------------------------ 表格骨架 ------------------------------ */
@@ -251,11 +412,14 @@
       const teamTd = document.createElement('td');
       teamTd.className = 'team-cell';
       teamTd.innerHTML = `<div class="team-wrap">
-        <div class="team-badge" style="--badge:${badgeColor(t.id)}">${esc(badgeText(t.name, t.id))}</div>
+        <div class="team-badge" style="--badge:${badgeColor(t.id)}"><span class="badge-fallback">${esc(badgeText(t.name, t.id))}</span></div>
         <div class="team-text">
           <div class="team-name">${esc(t.name)}${t.starred ? '<span class="star-badge">打星</span>' : ''}</div>
           <div class="team-org">${esc(t.org || '')}</div>
         </div></div>`;
+      if (window.RollLogos) {
+        window.RollLogos.applyBadge(teamTd.querySelector('.team-badge'), t, badgeColor(t.id), badgeText(t.name, t.id));
+      }
 
       const cells = {};
       const probTds = [];
@@ -762,6 +926,7 @@
   function invalidateMetrics() { metricsDirty = true; }
 
   function render(index, animate) {
+    if (introPanning) stopIntroPan();
     const prevCursor = cursor;
     cursor = Math.min(Math.max(index, -1), steps.length - 1);
     const isStepAdjacent = Math.abs(cursor - prevCursor) <= 1;
@@ -980,7 +1145,7 @@
           pulse(cell, step.solvedNow ? 'flashAc' : 'flashWa');
         }
       } else if (step.kind === 'ceremony') {
-        showAward(step);
+        showAward(step, frame);
       }
     }
 
@@ -1007,24 +1172,172 @@
     window.__cursor = cursor;   // 调试/自动化钩子
   }
 
-  /* ------------------------------ 全屏奖项页 ------------------------------ */
+  /* ------------------------------ 全屏播报舞台 ------------------------------ */
   function hideAward() { $('awardScreen').hidden = true; }
 
-  function showAward(step) {
+  const AWARD_ICONS = {
+    crown: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 18h18v2H3v-2zm0-2 2-9 5 4 2-6 2 6 5-4 2 9H3z"/></svg>',
+    trophy: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 4V2H6v2H2v3c0 2.76 2.02 5.05 4.66 5.44A6.01 6.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a6.01 6.01 0 0 0 4.34-3.46C19.98 12.05 22 9.76 22 7V4h-4zM4 7V6h2v4.3A3.5 3.5 0 0 1 4 7zm16 0a3.5 3.5 0 0 1-2 3.3V6h2v1z"/></svg>',
+    bolt: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>'
+  };
+
+  function showAward(step, frame) {
     const s = $('awardScreen');
     const medalCN = { gold: '金 奖', silver: '银 奖', bronze: '铜 奖' };
     const medalShort = { gold: '金奖', silver: '银奖', bronze: '铜奖' };
     const blood = step.ceremonyType === 'firstBlood';
-    s.className = 'award-screen ' + (blood ? 'blood' : step.medal);
-    $('awardEmblem').textContent = blood ? '★' : badgeText(step.teamName, step.teamId);
-    $('awardKicker').textContent = blood ? 'FIRST TO SOLVE' : (step.medal || '').toUpperCase() + ' MEDAL';
-    $('awardTitle').textContent = blood ? '一 血' : (medalCN[step.medal] || '获 奖');
+    const isChamp = !blood && step.rank === 1 && step.medal === 'gold';
+
+    const team = (data && data.teams || []).find((t) => t.id === step.teamId) || {
+      id: step.teamId, name: step.teamName, org: step.org || ''
+    };
+    const teamRow = (frame && frame.ranks || []).find((r) => r.teamId === step.teamId);
+    const teamCells = (frame && frame.state && frame.state[step.teamId]) || {};
+    const initFrame = window.__frames;
+    const initCells = (initFrame && initFrame.state && initFrame.state[step.teamId]) || {};
+    const initPos = (initFrame && initFrame.ranks)
+      ? initFrame.ranks.findIndex((r) => r.teamId === step.teamId) : -1;
+    const curPos = (frame && frame.ranks)
+      ? frame.ranks.findIndex((r) => r.teamId === step.teamId) : -1;
+    const climbRows = (initPos >= 0 && curPos >= 0) ? Math.max(0, initPos - curPos) : 0;
+
+    // 统计本队战绩细节
+    const probs = (data && data.problems) || [];
+    let solvedCnt = 0, preSolved = 0, oneShot = 0, lastSolveSec = 0;
+    const fbList = [];
+    for (const p of probs) {
+      const c = teamCells[p.id];
+      const ic = initCells[p.id];
+      if (ic && ic.solved) preSolved++;
+      if (c && c.solved) {
+        solvedCnt++;
+        if (!c.attempts) oneShot++;
+        if (c.solveSec != null) lastSolveSec = Math.max(lastSolveSec, c.solveSec);
+        if (c.firstBlood) fbList.push(p.label);
+      }
+    }
+    const freezeGain = Math.max(0, solvedCnt - preSolved);
+    const penaltyMin = teamRow ? teamRow.penaltyMin : (step.penaltyMin || 0);
+    const medalsCfg = (data && data.meta && data.meta.medals) || {};
+    const goldN = Number(medalsCfg.gold) || 0;
+    const silverN = Number(medalsCfg.silver) || 0;
+    const bronzeN = Number(medalsCfg.bronze) || 0;
+
+    s.className = 'award-screen ' + (blood ? 'blood' : (step.medal || 'gold')) + (isChamp ? ' champion' : '');
+    $('awardContest').textContent = (data && data.meta && data.meta.title) || 'RollBoard Studio';
+    $('awardTag').textContent = blood
+      ? 'FIRST TO SOLVE · 全场一血'
+      : (isChamp ? 'CHAMPION · 总冠军时刻' : `${(step.medal || '').toUpperCase()} MEDAL · 颁奖时刻`);
+
+    // 校徽优先，无校徽自动降级为首字圆形徽章
+    const emblemEl = $('awardEmblem');
+    if (window.RollLogos) {
+      window.RollLogos.applyBadge(emblemEl, team, badgeColor(team.id || step.teamId), blood ? '★' : badgeText(step.teamName, step.teamId));
+    } else {
+      emblemEl.textContent = blood ? '★' : badgeText(step.teamName, step.teamId);
+    }
+    $('awardCorner').innerHTML = blood ? AWARD_ICONS.bolt : (isChamp ? AWARD_ICONS.crown : AWARD_ICONS.trophy);
+
+    $('awardKicker').textContent = blood
+      ? 'FIRST TO SOLVE'
+      : (isChamp ? 'CONTEST CHAMPION · GOLD MEDAL' : (step.medal || '').toUpperCase() + ' MEDAL');
+    $('awardTitle').textContent = blood ? '全 场 一 血' : (isChamp ? '冠 军 · 金 奖' : (medalCN[step.medal] || '获 奖'));
+
+    // 一血题目气球胶囊
+    const fbPillsEl = $('awardFbPills');
+    const highlightProbs = new Set();
+    if (blood) {
+      const labels = step.problems || [];
+      const pills = labels.map((lbl) => {
+        const p = probs.find((x) => x.label === lbl || x.id === lbl);
+        if (p) highlightProbs.add(p.id);
+        const c = p ? teamCells[p.id] : null;
+        const clockStr = c && c.solveSec != null ? E.formatClock(c.solveSec) : '';
+        const rawName = p && p.name && p.name !== p.label ? String(p.name).trim() : '';
+        const cleanName = rawName.replace(new RegExp('^' + lbl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[.\\s：:·\\-]+', 'i'), '').trim();
+        const pName = cleanName || `题目 ${lbl}`;
+        const color = (p && p.color) || 'var(--rb-blue)';
+        return `<span class="award-fb-pill" style="--pc:${esc(color)}"><i class="fb-dot"></i><b>${esc(lbl)}</b><span>${esc(pName)}</span>${clockStr ? `<em>${esc(clockStr)}</em>` : ''}</span>`;
+      });
+      fbPillsEl.innerHTML = pills.join('');
+      fbPillsEl.hidden = !pills.length;
+    } else {
+      fbPillsEl.innerHTML = '';
+      fbPillsEl.hidden = true;
+    }
+
     $('awardTeam').textContent = step.teamName;
-    $('awardOrg').textContent = step.org || '';
-    $('awardCitation').textContent = blood
-      ? `全场最快通过题目 ${step.problems.join(' / ')}`
-      : `以 ${step.solved} 题、罚时 ${step.penaltyMin} 分钟的成绩获得${medalShort[step.medal] || '奖项'}`;
-    $('awardRank').textContent = step.rank == null ? '打星参赛（不占正式名次）' : `最终第 ${step.rank} 名`;
+    $('awardOrg').textContent = step.org || team.org || '独立参赛队伍';
+    const grpEl = $('awardGroup');
+    const grpText = team.starred ? '★ 打星参赛' : (team.group || '');
+    if (grpText) { grpEl.textContent = grpText; grpEl.hidden = false; }
+    else { grpEl.hidden = true; }
+
+    if (blood) {
+      const labels = step.problems || [];
+      const firstProb = probs.find((x) => x.label === labels[0] || x.id === labels[0]);
+      const fc = firstProb ? teamCells[firstProb.id] : null;
+      const freezeSec = (data && data.meta && data.meta.freezeSec != null) ? data.meta.freezeSec : Infinity;
+      const postFreeze = fc && fc.solveSec != null && fc.solveSec > freezeSec;
+      const clockText = fc && fc.solveSec != null ? E.formatClock(fc.solveSec) : '—';
+      const tryText = fc ? (fc.attempts === 0 ? '一发入魂 (1A)' : `第 ${fc.attempts + 1} 次通过`) : '—';
+      $('awardCitation').textContent = labels.length > 1
+        ? `以全场最快速度连夺 ${labels.join(' / ')} 题一血，展现统治级解题效率`
+        : `以 ${clockText} 的全场最快用时率先攻克题目 ${labels[0]}（${postFreeze ? '封榜后绝杀首破' : '封榜前率先首破'}）`;
+
+      $('awardMetrics').innerHTML = [
+        { k: '一血题目', v: labels.join(' / '), sub: `${labels.length} 项最快通过` },
+        { k: '破题时刻', v: clockText, sub: postFreeze ? '封榜后首破' : '封榜前首破' },
+        { k: '提交效率', v: tryText, sub: fc && fc.attempts ? `AC 前罚时尝试 ${fc.attempts} 次` : '零失误一次通过' },
+        { k: '当前总战绩', v: `${solvedCnt} 题 · ${penaltyMin}′`, sub: step.rank == null ? '打星参赛（不占正式名次）' : `当前正式第 ${step.rank} 名` }
+      ].map((m) => `<div class="am-card"><span class="am-k">${esc(m.k)}</span><b class="am-v">${esc(m.v)}</b><small class="am-sub">${esc(m.sub)}</small></div>`).join('');
+    } else {
+      let ordinalSub = medalShort[step.medal] || '获奖';
+      if (step.medal === 'gold' && step.rank != null && goldN) ordinalSub = isChamp ? `全场总冠军 · 金牌第 1 / ${goldN}` : `金牌第 ${step.rank} / ${goldN}`;
+      else if (step.medal === 'silver' && step.rank != null && silverN) ordinalSub = `银牌第 ${Math.max(1, step.rank - goldN)} / ${silverN}`;
+      else if (step.medal === 'bronze' && step.rank != null && bronzeN) ordinalSub = `铜牌第 ${Math.max(1, step.rank - goldN - silverN)} / ${bronzeN}`;
+
+      const breakthroughVal = freezeGain > 0 ? `封榜 +${freezeGain} 题` : (fbList.length ? `${fbList.length} 题一血` : '稳健发挥');
+      const breakthroughSub = climbRows > 0
+        ? `封榜后逆袭上升 ${climbRows} 行`
+        : (fbList.length ? `荣获 ${fbList.join(' / ')} 题全场一血` : `一次过题 ${oneShot} 道`);
+
+      $('awardCitation').textContent = isChamp
+        ? `以 ${solvedCnt} 题、总罚时 ${penaltyMin} 分钟荣膺全场总冠军，登顶本届赛事榜首！`
+        : `以 ${solvedCnt} 题、总罚时 ${penaltyMin} 分钟的优异表现荣获本届赛事${medalShort[step.medal] || '奖项'}`;
+
+      $('awardMetrics').innerHTML = [
+        { k: '最终名次', v: step.rank == null ? '*' : `#${step.rank}`, sub: ordinalSub },
+        { k: '通过题数', v: `${solvedCnt} / ${probs.length}`, sub: `一发通过 ${oneShot} 题` },
+        { k: '总罚时', v: `${penaltyMin} 分钟`, sub: lastSolveSec ? `末题 AC ${E.formatClock(lastSolveSec)}` : '—' },
+        { k: '高光亮点', v: breakthroughVal, sub: breakthroughSub }
+      ].map((m) => `<div class="am-card"><span class="am-k">${esc(m.k)}</span><b class="am-v">${esc(m.v)}</b><small class="am-sub">${esc(m.sub)}</small></div>`).join('');
+    }
+
+    // 本队赛题全览迷你条
+    $('awardStripLabel').textContent = `本队赛题战绩全览（${solvedCnt} / ${probs.length} 题通过）`;
+    $('awardStrip').innerHTML = probs.map((p) => {
+      const c = teamCells[p.id] || {};
+      const color = p.color || 'var(--rb-prob-border)';
+      const hi = highlightProbs.has(p.id) ? ' is-hi' : '';
+      let cls = 'blank', stat = '·';
+      if (c.solved) {
+        cls = 'solved';
+        stat = `+${(c.attempts || 0) + 1}/${Math.floor((c.solveSec || 0) / 60)}`;
+      } else if ((c.attempts || 0) + (c.nonPenalty || 0) > 0) {
+        cls = 'failed';
+        stat = `-${(c.attempts || 0) + (c.nonPenalty || 0)}`;
+      } else if (c.pending > 0) {
+        cls = 'pending';
+        stat = `?${c.pending}`;
+      }
+      const fbTag = c.firstBlood ? '<i class="as-fb">FB</i>' : '';
+      return `<div class="as-pill ${cls}${hi}" style="--pc:${esc(color)}" title="${esc(p.name || p.label)}">${fbTag}<span class="as-lbl">${esc(p.label)}</span><b>${esc(stat)}</b></div>`;
+    }).join('');
+
+    $('awardRank').textContent = step.rank == null
+      ? '打星参赛（不占正式名次与奖牌名额）'
+      : `最终正式排名 · 第 ${step.rank} 名${fbList.length ? ' · 含 ' + fbList.join('/') + ' 题一血' : ''}`;
     s.hidden = false;
   }
 
@@ -1254,7 +1567,9 @@
     $('finaleReplay').onclick = () => { hideFinale(); finaleShown = false; render(-1, false); play(); };
     $('finaleClose').onclick = () => { hideFinale(); hideAward(); };
     $('fileSelect').onchange = (e) => { loadFile(e.target.value); e.target.blur(); };
-    $('splash').onclick = () => closeSplash();
+    $('splash').onclick = () => closeSplash(true);
+    if ($('panHud')) $('panHud').onclick = () => skipIntroPan(true);
+    $('tableWrap').addEventListener('click', () => { if (introPanning) skipIntroPan(true); });
     $('awardScreen').onclick = next;
 
     /* 鼠标移动时在纯净模式下短暂显示指针，方便操作者确认位置 */
@@ -1347,12 +1662,28 @@
 
     keysEngine.attach(document);
 
-    /* 序幕页：确认键先揭幕，本次按键继续传给快捷键引擎 */
+    /* 序幕页与开场全榜巡礼按键：
+     *  - 序幕页：空格 / Enter / → 关闭序幕并开始从榜首缓慢下滚至榜尾
+     *  - 巡礼滚动中：空格 / Enter / → 跳过滚动立即开始滚榜；Esc 跳过并停在榜尾暂停 */
     document.addEventListener('keydown', (e) => {
-      if (!splashActive) return;
-      if ([' ', 'Enter', 'ArrowRight', 'ArrowDown'].includes(e.key)) {
-        // 不 preventDefault：让同一个按键继续触发「播放」或「下一步」
-        closeSplash();
+      if (splashActive) {
+        if ([' ', 'Enter', 'ArrowRight', 'ArrowDown'].includes(e.key)) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeSplash(true);
+        }
+        return;
+      }
+      if (introPanning) {
+        if ([' ', 'Enter', 'ArrowRight', 'ArrowDown'].includes(e.key)) {
+          e.preventDefault();
+          e.stopPropagation();
+          skipIntroPan(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          skipIntroPan(false);
+        }
       }
     }, true);
 
@@ -1389,7 +1720,14 @@
 
   async function init() {
     bind();
-    await loadConfig();
+    // 默认进入纯净模式（现场投屏友好），按 P / Esc 可随时呼出控制条；URL 传 ?pure=0 可关闭默认纯净
+    if (new URLSearchParams(location.search).get('pure') !== '0') {
+      setPure(true, true);
+    }
+    await Promise.all([
+      loadConfig(),
+      window.RollLogos ? window.RollLogos.loadCatalog() : Promise.resolve()
+    ]);
     let id;
     try { id = await loadFileList(); }
     catch (e) { $('title').textContent = '本地服务连接失败'; $('emptyState').hidden = false; return; }

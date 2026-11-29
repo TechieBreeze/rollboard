@@ -1,32 +1,8 @@
-/* Shared management navigation, login and modal focus behavior. */
+/* Shared management navigation and modal focus behavior. */
 (function () {
   'use strict';
-  let loggedIn = false, returnFocus = null;
-  const session = document.getElementById('adminSessionBtn');
+  let returnFocus = null;
   window.RollAdmin = {
-    markLoggedIn(value) { loggedIn = value; if (session) session.textContent = value ? '退出登录' : '登录'; },
-    login(authenticate) {
-      return new Promise((resolve) => {
-        const dialog = document.createElement('dialog');
-        dialog.className = 'login-dialog'; dialog.setAttribute('aria-labelledby', 'loginTitle');
-        dialog.innerHTML = '<div class="brand-mark">RB</div><h2 id="loginTitle">登录比赛工作台</h2>' +
-          '<p>输入服务启动时显示的管理口令。观看滚榜大屏无需登录。</p>' +
-          '<form><label class="field"><span>管理口令</span><input name="token" type="password" autocomplete="current-password" required autofocus></label>' +
-          '<div class="login-error" role="alert"></div><div class="actions"><button type="button" class="btn btn-ghost">稍后登录</button><button type="submit" class="btn btn-primary">进入工作台</button></div></form>';
-        document.body.append(dialog);
-        let success = false;
-        dialog.addEventListener('close', () => { dialog.remove(); resolve(success); }, { once: true });
-        dialog.querySelector('button[type=button]').onclick = () => dialog.close();
-        const form = dialog.querySelector('form'), button = form.querySelector('button[type=submit]');
-        form.onsubmit = async (event) => {
-          event.preventDefault(); button.disabled = true; dialog.querySelector('.login-error').textContent = '';
-          try { await authenticate(form.elements.token.value); success = true; dialog.close(); }
-          catch (e) { dialog.querySelector('.login-error').textContent = e.message; form.elements.token.focus(); }
-          finally { button.disabled = false; }
-        };
-        dialog.showModal();
-      });
-    },
     activateModal(modal) {
       returnFocus = document.activeElement;
       const shell = document.querySelector('.setup-shell'); if (shell) shell.inert = true;
@@ -41,12 +17,6 @@
       };
     },
     closeModal() { const shell = document.querySelector('.setup-shell'); if (shell) shell.inert = false; if (returnFocus) returnFocus.focus(); }
-  };
-  if (session) session.onclick = async () => {
-    if (!loggedIn) { location.reload(); return; }
-    session.disabled = true;
-    try { await API.del('/api/session'); location.href = '/board.html'; }
-    catch (e) { session.textContent = '退出失败，重试'; session.disabled = false; }
   };
   const links = [...document.querySelectorAll('nav a[href^="#"]')];
   const sections = links.map((a) => document.querySelector(a.getAttribute('href'))).filter(Boolean);

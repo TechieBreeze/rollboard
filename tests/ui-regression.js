@@ -33,12 +33,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // 服务是否在跑
   try { await get(BASE + '/api/health'); }
   catch (e) { console.error('SKIP: 服务未启动（' + BASE + '），请先 npm start'); process.exit(0); }
-  if (!process.env.ROLLBOARD_ADMIN_TOKEN) throw new Error('UI 管理回归需要 ROLLBOARD_ADMIN_TOKEN（与服务端相同的管理口令）');
-  const login = await fetch(BASE + '/api/session', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: process.env.ROLLBOARD_ADMIN_TOKEN })
-  });
-  if (!login.ok) throw new Error('UI 回归管理登录失败');
 
   const chrome = spawn(CHROME, [`--remote-debugging-port=${PORT}`, `--user-data-dir=${PROFILE}`,
     '--headless=new', '--disable-gpu', '--no-first-run', '--hide-scrollbars', '--window-size=1600,900', 'about:blank'], { stdio: 'ignore' });
@@ -78,11 +72,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await sleep(320);
   };
 
-  // Exercise the same fragment-based login link used by the operator.
-  await goto(BASE + '/#admin=' + encodeURIComponent(process.env.ROLLBOARD_ADMIN_TOKEN));
-  const loggedIn = await evalJs(`(async()=>{const r=await fetch('/api/session');return (await r.json()).data.authenticated;})()`);
-  if (!loggedIn || await evalJs(`location.hash.includes('admin=')`)) throw new Error('管理链接登录或口令清理失败');
-  const R = { theme: {}, live: {}, setup: {}, fx: {}, login: { authenticated: loggedIn, tokenRemoved: true } };
+  const R = { theme: {}, live: {}, setup: {}, fx: {} };
 
   /* ---------- 主题 ---------- */
   for (const theme of ['dark', 'light']) {

@@ -80,11 +80,13 @@ test('一血与获奖：在焦点行揭晓完毕后按序展示，且不改变�
   const left = Object.values(final.state).reduce(
     (n, row) => n + Object.values(row).reduce((m, c) => m + c.pending, 0), 0);
   assert.equal(left, 0);
+  const announcedFBProblems = new Set(bloodSteps.flatMap((s) => s.problems));
   for (const p of data.problems) {
     const anySolved = data.teams.some((t) => final.state[t.id][p.id].solved);
     if (!anySolved) continue;
     const fbCount = data.teams.filter((t) => final.state[t.id][p.id].firstBlood).length;
     assert.ok(fbCount >= 1, `题目 ${p.label} 应标有一血标记（含封榜前已产生的一血）`);
+    assert.ok(announcedFBProblems.has(p.label), `题目 ${p.label} 的一血应进入播报步骤（含封榜前）`);
   }
 });
 
